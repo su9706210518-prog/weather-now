@@ -67,9 +67,9 @@
 
     .meta-bar {
       font-family: var(--font-mono);
-      font-size: 0.8rem;
+      font-size: 0.82rem;
       color: var(--text-muted);
-      margin-top: 3px;
+      margin-top: 4px;
     }
 
     button.btn-refresh {
@@ -219,7 +219,6 @@
       color: var(--text-main);
     }
 
-    /* 純文字列表樣式（90分鐘與24小時共用） */
     .plain-list {
       list-style: none;
       max-height: 540px;
@@ -599,7 +598,7 @@
         const latsParam = grid.map(p => p.lat).join(",");
         const lonsParam = grid.map(p => p.lon).join(",");
 
-        setMeta("正在更新即時氣象數據...");
+        setMeta(`${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E · 正在更新氣象數據...`);
 
         try {
           const elevUrl = buildApiEndpoint("api", "/v1/elevation", {
@@ -888,7 +887,7 @@
           const hasRainSoon = currentRateMmHr >= 0.1 || slots90m.some(s => s.rateMmHr >= 0.1) || currentPopInt >= 50;
           const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h);
 
-          // 9. 更新畫面（純粹顯示必要氣象預報）
+          // 9. 更新畫面（顯示經緯度、海拔高度與純粹天氣預報）
           document.getElementById("val-clothing-advice").textContent = clothingAdvice;
 
           document.getElementById("val-temp").textContent = finalTemp.toFixed(1);
@@ -914,7 +913,6 @@
           document.getElementById("val-daily-rain").textContent = dailyAccumMm.toFixed(1);
           document.getElementById("val-next-60m-rain").textContent = next60MinRainMmH.toFixed(1);
 
-          // 未來 90 分鐘純文字列表（直接顯示時間區間與降水強度，無表格線框）
           document.getElementById("list-nowcast-90m").innerHTML = slots90m.map(s => {
             const isWet = s.intensityText !== "無";
             return `<li class="${isWet ? "wet" : ""}"><span>${s.rangeLabel}</span><span>${s.intensityText}</span></li>`;
@@ -925,7 +923,8 @@
             .join("");
 
           const nowStr = new Date().toLocaleTimeString("zh-TW", { hour12: false });
-          setMeta(`${isFallback ? "預設位置 (新北板橋)" : "GPS 已定位"} · 更新於 ${nowStr}`);
+          const locPrefix = isFallback ? "預設位置 · " : "";
+          setMeta(`${locPrefix}${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E · 海拔 ${Math.round(centerElev)}m · 更新於 ${nowStr}`);
         } catch (err) {
           console.error(err);
           setMeta("資料連線異常，請點擊重新整理");
