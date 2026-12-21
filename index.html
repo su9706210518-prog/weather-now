@@ -117,15 +117,12 @@
       background-color: var(--bg-card);
       border: 1px solid var(--border-color);
       border-radius: 6px;
-      padding: 12px 16px;
+      padding: 13px 16px;
       margin-bottom: 14px;
       font-family: var(--font-mono);
-      font-size: 0.92rem;
+      font-size: 0.94rem;
       color: var(--text-main);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
+      line-height: 1.6;
     }
 
     .grid-two {
@@ -182,35 +179,29 @@
       font-family: var(--font-mono);
     }
 
-    /* 雙行對齊列表（氣溫/體感、相對濕度/氣壓共用） */
-    .dual-line-metric {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+    /* 強制雙獨立行結構 */
+    .two-lines-box {
       font-family: var(--font-mono);
+      font-size: 1.08rem;
+      line-height: 1.85;
       color: var(--text-main);
     }
 
-    .dual-line-metric .line-row {
-      display: block;
-      font-size: 1.05rem;
-      line-height: 1.4;
-    }
-
-    .dual-line-metric .line-row + .line-row {
-      padding-top: 8px;
-      border-top: 1px dashed rgba(38, 50, 71, 0.85);
-    }
-
-    .dual-line-metric .k {
+    .two-lines-box .k {
       color: var(--text-muted);
-      font-size: 0.92rem;
+      font-size: 0.94rem;
     }
 
-    .dual-line-metric strong {
+    .two-lines-box strong {
       font-size: 1.35rem;
       font-weight: 700;
       color: var(--text-main);
+    }
+
+    .line-divider {
+      height: 1px;
+      background-color: rgba(38, 50, 71, 0.85);
+      margin: 8px 0;
     }
 
     .section-title {
@@ -288,7 +279,7 @@
       display: inline-block;
       padding: 2px 8px;
       border-radius: 3px;
-      font-size: 0.82rem;
+      font-size: 0.84rem;
       font-weight: 600;
       background-color: var(--bg-subcard);
       border: 1px solid var(--border-color);
@@ -317,35 +308,35 @@
 
     <!-- 三大核心指標卡片 -->
     <section class="grid-main">
-      <!-- 氣溫整合兩行 -->
+      <!-- 卡片 1：氣溫與體感溫度兩獨立行 -->
       <div class="card">
-        <div class="dual-line-metric">
-          <div class="line-row"><span class="k">氣溫: </span><strong id="val-temp">--.-</strong> °C</div>
-          <div class="line-row"><span class="k">體感溫度: </span><strong id="val-apparent">--</strong> °C</div>
+        <div class="two-lines-box">
+          <p><span class="k">氣溫: </span><strong id="val-temp">--.-</strong> °C</p>
+          <div class="line-divider"></div>
+          <p><span class="k">體感溫度: </span><strong id="val-apparent">--</strong> °C</p>
         </div>
       </div>
 
-      <!-- 風向與風速維持原狀 -->
+      <!-- 卡片 2：風向與風速維持原狀 -->
       <div class="card">
         <div class="card-label"><span>風向與風速</span></div>
         <div class="card-value"><span id="val-wind-dir">--</span> <span id="val-wind-spd">--</span><span class="card-unit">m/s</span></div>
         <div class="card-sub">風向角度: <strong id="val-wind-deg">---°</strong></div>
       </div>
 
-      <!-- 相對濕度與海平面氣壓強制兩獨立行，無多餘標題 -->
+      <!-- 卡片 3：相對濕度與海平面氣壓兩獨立行（無多餘標題） -->
       <div class="card">
-        <div class="dual-line-metric">
-          <div class="line-row"><span class="k">相對濕度: </span><strong id="val-rh">--</strong>%</div>
-          <div class="line-row"><span class="k">海平面氣壓: </span><strong id="val-mslp">----</strong> hPa</div>
+        <div class="two-lines-box">
+          <p><span class="k">相對濕度: </span><strong id="val-rh">--</strong>%</p>
+          <div class="line-divider"></div>
+          <p><span class="k">海平面氣壓: </span><strong id="val-mslp">----</strong> hPa</p>
         </div>
       </div>
     </section>
 
-    <!-- 空氣品質放回下方原本區塊位置 -->
+    <!-- 空氣品質放回下方原本位置，整行呈現 -->
     <section class="aqi-banner">
-      <span>空氣品質: </span>
-      <span id="val-aqi-cat" class="tag">--</span>
-      <span>，<strong id="val-aqi">--</strong> AQI（PM2.5: <strong id="val-pm25">--</strong> / PM10: <strong id="val-pm10">--</strong> μg/m³）</span>
+      空氣品質: <span id="val-aqi-cat" class="tag">--</span>，<strong id="val-aqi">--</strong> AQI（PM2.5: <strong id="val-pm25">--</strong> / PM10: <strong id="val-pm10">--</strong> μg/m³）
     </section>
 
     <section class="grid-two">
