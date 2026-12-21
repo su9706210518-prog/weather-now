@@ -268,9 +268,7 @@
       <button class="btn-refresh" id="btn-refresh" type="button">重新整理定位</button>
     </header>
 
-    <!-- 三大核心指標卡片 -->
     <section class="grid-main">
-      <!-- 卡片 1：氣溫、體感溫度與建議 -->
       <div class="card">
         <div class="two-lines-box">
           <p><span class="k">氣溫: </span><strong id="val-temp">--.-</strong> °C</p>
@@ -280,12 +278,10 @@
         <div class="inline-advice" id="val-clothing-advice">等待定位完成後生成建議...</div>
       </div>
 
-      <!-- 卡片 2：移除標題，直接保留風向、角度與風速資料 -->
       <div class="card">
         <div class="card-value"><span id="val-wind-combined">-- ---°，--m/s</span></div>
       </div>
 
-      <!-- 卡片 3：相對濕度與海平面氣壓 -->
       <div class="card">
         <div class="two-lines-box">
           <p><span class="k">相對濕度: </span><strong id="val-rh">--</strong>%</p>
@@ -295,7 +291,6 @@
       </div>
     </section>
 
-    <!-- 空氣品質一整行 -->
     <section class="aqi-banner">
       空氣品質: <span id="val-aqi-cat" class="tag">--</span>，<strong id="val-aqi">--</strong> AQI（PM2.5: <strong id="val-pm25">--</strong> / PM10: <strong id="val-pm10">--</strong> μg/m³）
     </section>
