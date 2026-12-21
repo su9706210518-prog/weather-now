@@ -435,24 +435,24 @@
       function formatTaiwan12Hour(hour24) {
         if (hour24 >= 0 && hour24 < 5) {
           const h12 = hour24 === 0 ? 12 : hour24;
-          return `凌晨${h12}時`;
+          return "凌晨" + h12 + "時";
         }
         if (hour24 >= 5 && hour24 < 12) {
-          return `上午${hour24}時`;
+          return "上午" + hour24 + "時";
         }
         if (hour24 === 12) {
           return "中午12時";
         }
         if (hour24 >= 13 && hour24 < 18) {
-          return `下午${hour24 - 12}時`;
+          return "下午" + (hour24 - 12) + "時";
         }
-        return `晚上${hour24 - 12}時`;
+        return "晚上" + (hour24 - 12) + "時";
       }
 
       function formatHHMM24(dateObj) {
         const hh = String(dateObj.getHours()).padStart(2, "0");
         const mm = String(dateObj.getMinutes()).padStart(2, "0");
-        return `${hh}:${mm}`;
+        return hh + ":" + mm;
       }
 
       function calculateApparentTemp(tempC, rhPercent, windMs) {
@@ -495,7 +495,7 @@
         if (hasRainSoon) {
           parts.push("短時內有明顯降雨訊號，出門請務必攜帶雨具並穿著防滑防水鞋款");
         } else if (maxPop24h >= 40) {
-          parts.push(`未來 24 小時最高降雨機率達 ${maxPop24h}%，建議隨身攜帶摺疊傘備用`);
+          parts.push("未來 24 小時最高降雨機率達 " + maxPop24h + "%，建議隨身攜帶摺疊傘備用");
         } else {
           parts.push("近期降雨機率低，適合一般戶外行程");
         }
@@ -510,7 +510,7 @@
       function buildApiEndpoint(subDomain, apiPath, paramsObj) {
         const host = subDomain + ".open-meteo.com";
         const u = new URL("https://" + host + apiPath);
-        Object.keys(paramsObj).forEach(k => {
+        Object.keys(paramsObj).forEach(function (k) {
           u.searchParams.set(k, paramsObj[k]);
         });
         return u.toString();
@@ -518,10 +518,10 @@
 
       async function runPipeline(lat, lon) {
         const grid = buildSamplingGrid(lat, lon);
-        const latsParam = grid.map(p => p.lat).join(",");
-        const lonsParam = grid.map(p => p.lon).join(",");
+        const latsParam = grid.map(function (p) { return p.lat; }).join(",");
+        const lonsParam = grid.map(function (p) { return p.lon; }).join(",");
 
-        setMeta(`${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E · 正在更新氣象數據...`);
+        setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 正在更新氣象數據...");
 
         try {
           const elevUrl = buildApiEndpoint("api", "/v1/elevation", {
@@ -547,29 +547,34 @@
             timezone: "auto"
           });
 
-          const [elevRes, fcRes, aqRes] = await Promise.all([
+          const responses = await Promise.all([
             fetch(elevUrl),
             fetch(forecastUrl),
             fetch(aqUrl)
           ]);
 
-          if (!elevRes.ok || !fcRes.ok || !aqRes.ok) {
+          if (!responses[0].ok || !responses[1].ok || !responses[2].ok) {
             throw new Error("API 回應異常");
           }
 
-          const elevData = await elevRes.json();
-          const fcDataRaw = await fcRes.json();
-          const aqDataRaw = await aqRes.json();
+          const elevData = await responses[0].json();
+          const fcDataRaw = await responses[1].json();
+          const aqDataRaw = await responses[2].json();
 
           const elevations = elevData.elevation || [];
           const fcList = Array.isArray(fcDataRaw) ? fcDataRaw : [fcDataRaw];
           const aqList = Array.isArray(aqDataRaw) ? aqDataRaw : [aqDataRaw];
 
-          const nodes = grid.map((pt, idx) => {
+          const nodes = grid.map(function (pt, idx) {
             const fc = fcList[idx] || fcList[0];
             const aq = aqList[idx] || aqList[0];
             return {
-              ...pt,
+              id: pt.id,
+              ringKm: pt.ringKm,
+              dirName: pt.dirName,
+              bearingDeg: pt.bearingDeg,
+              lat: pt.lat,
+              lon: pt.lon,
               elevation: typeof elevations[idx] === "number" ? elevations[idx] : (fc.elevation || 0),
               current: fc.current,
               minutely_15: fc.minutely_15,
@@ -597,7 +602,7 @@
           let sumU = 0;
           let sumV = 0;
           let sumW = 0;
-          nodes.forEach(n => {
+          nodes.forEach(function (n) {
             const w = n.ringKm === 0 ? 4.0 : 1.0 / (n.ringKm / 10);
             const spd = n.current.wind_speed_10m || 0;
             const dirRad = ((n.current.wind_direction_10m || 0) * Math.PI) / 180;
@@ -648,7 +653,7 @@
           let weightedBaseMslp = 0;
           let baseWeightTotal = 0;
 
-          nodes.forEach(n => {
+          nodes.forEach(function (n) {
             const lapseCorrectedTemp = n.current.temperature_2m + ((n.elevation - centerElev) / 100) * 0.65;
             const nIsCoastal = n.elevation <= 15;
             const coastalSimilarity = (centerElev <= 30 && nIsCoastal) ? (1 + 0.35 * marineWeight) : 1.0;
@@ -668,7 +673,9 @@
 
           const nowLocal = new Date();
           const todayStr = centerNode.current.time.slice(0, 10);
-          const currentHourIdx = centerNode.hourly.time.findIndex(t => t >= centerNode.current.time.slice(0, 13));
+          const currentHourIdx = centerNode.hourly.time.findIndex(function (t) {
+            return t >= centerNode.current.time.slice(0, 13);
+          });
           const safeCurrHourIdx = currentHourIdx >= 0 ? currentHourIdx : nowLocal.getHours();
 
           let dailyAccumMm = 0;
@@ -688,7 +695,7 @@
           let m15StartIdx = 0;
           if (m15 && Array.isArray(m15.time)) {
             let bestDiff = Infinity;
-            m15.time.forEach((tStr, idx) => {
+            m15.time.forEach(function (tStr, idx) {
               const diff = Math.abs(new Date(tStr).getTime() - nowLocal.getTime());
               if (diff < bestDiff) {
                 bestDiff = diff;
@@ -697,13 +704,13 @@
             });
           }
 
-          const nearNodes = nodes.filter(n => n.ringKm <= 10);
+          const nearNodes = nodes.filter(function (n) { return n.ringKm <= 10; });
           const rates15m = [];
           for (let k = 0; k < 8; k++) {
             const idx = Math.min(m15.time.length - 1, m15StartIdx + k);
             let p15Sum = 0;
             let wSum = 0;
-            nearNodes.forEach(n => {
+            nearNodes.forEach(function (n) {
               const w = n.ringKm === 0 ? 3.0 : 1.0;
               const val = (n.minutely_15 && n.minutely_15.precipitation) ? (n.minutely_15.precipitation[idx] || 0) : 0;
               p15Sum += val * w;
@@ -732,7 +739,7 @@
             const midMinute = s * 10 + 5;
             const interpRate = getInterpolatedRateAtMinute(midMinute);
             slots90m.push({
-              rangeLabel: `${formatHHMM24(tStart)}-${formatHHMM24(tEnd)}`,
+              rangeLabel: formatHHMM24(tStart) + "-" + formatHHMM24(tEnd),
               rateMmHr: interpRate,
               intensityText: classifyRainIntensity(interpRate)
             });
@@ -766,7 +773,7 @@
 
             if (popInt > maxPop24h) maxPop24h = popInt;
 
-            hourly24Items.push(`${twTimeLabel}，${estTempInt}°，${weatherText}，降雨機率${popInt}%`);
+            hourly24Items.push(twTimeLabel + "，" + estTempInt + "°，" + weatherText + "，降雨機率" + popInt + "%");
           }
 
           let aqiSum = 0;
@@ -774,7 +781,7 @@
           let pm10Sum = 0;
           let aqWSum = 0;
 
-          nodes.forEach(n => {
+          nodes.forEach(function (n) {
             if (!n.aqCurrent) return;
             let w = n.ringKm === 0 ? 3.5 : 1.0 / (n.ringKm / 10);
             if (n.ringKm > 0) {
@@ -794,21 +801,21 @@
           const finalPm10Int = Math.round(pm10Sum / aqWSum);
           const aqiMeta = classifyAQI(finalAqiInt);
 
-          const hasRainSoon = currentRateMmHr >= 0.1 || slots90m.some(s => s.rateMmHr >= 0.1) || currentPopInt >= 50;
+          const hasRainSoon = currentRateMmHr >= 0.1 || slots90m.some(function (s) { return s.rateMmHr >= 0.1; }) || currentPopInt >= 50;
           const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h);
 
           document.getElementById("val-temp").textContent = finalTemp.toFixed(1);
           document.getElementById("val-apparent").textContent = apparentTempInt;
           document.getElementById("val-clothing-advice").textContent = clothingAdvice;
 
-          document.getElementById("val-wind-combined").textContent = `${synthWindDir16}${Math.round(synthWindDeg)}°，${windSpdInt}m/s`;
+          document.getElementById("val-wind-combined").textContent = synthWindDir16 + Math.round(synthWindDeg) + "°，" + windSpdInt + "m/s";
 
           document.getElementById("val-rh").textContent = finalRhInt;
           document.getElementById("val-mslp").textContent = finalMslpInt;
 
           const aqiBadge = document.getElementById("val-aqi-cat");
           aqiBadge.textContent = aqiMeta.label;
-          aqiBadge.className = `tag ${aqiMeta.cls}`;
+          aqiBadge.className = "tag " + aqiMeta.cls;
           document.getElementById("val-aqi").textContent = finalAqiInt;
           document.getElementById("val-pm25").textContent = finalPm25Int;
           document.getElementById("val-pm10").textContent = finalPm10Int;
@@ -818,17 +825,27 @@
           document.getElementById("val-daily-rain").textContent = dailyAccumMm.toFixed(1);
           document.getElementById("val-next-60m-rain").textContent = next60MinRainMmH.toFixed(1);
 
-          document.getElementById("list-nowcast-90m").innerHTML = slots90m.map(s => {
-            const isWet = s.intensityText !== "無降水";
-            return `<li class="${isWet ? "wet" : ""}">${s.rangeLabel}，${s.intensityText}</li>`;
-          }).join("");
+          const list90El = document.getElementById("list-nowcast-90m");
+          list90El.innerHTML = "";
+          slots90m.forEach(function (s) {
+            const li = document.createElement("li");
+            if (s.intensityText !== "無降水") {
+              li.className = "wet";
+            }
+            li.textContent = s.rangeLabel + "，" + s.intensityText;
+            list90El.appendChild(li);
+          });
 
-          document.getElementById("list-hourly-24h").innerHTML = hourly24Items
-            .map(line => `<li>${line}</li>`)
-            .join("");
+          const list24El = document.getElementById("list-hourly-24h");
+          list24El.innerHTML = "";
+          hourly24Items.forEach(function (line) {
+            const li = document.createElement("li");
+            li.textContent = line;
+            list24El.appendChild(li);
+          });
 
           const nowStr = new Date().toLocaleTimeString("zh-TW", { hour12: false });
-          setMeta(`${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E · 海拔 ${Math.round(centerElev)}m · 更新於 ${nowStr}`);
+          setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 海拔 " + Math.round(centerElev) + "m · 更新於 " + nowStr);
         } catch (err) {
           console.error(err);
           setMeta("資料連線異常，請點擊重新整理");
@@ -848,10 +865,10 @@
         }
 
         navigator.geolocation.getCurrentPosition(
-          (pos) => {
+          function (pos) {
             runPipeline(pos.coords.latitude, pos.coords.longitude);
           },
-          (err) => {
+          function (err) {
             if (err && err.code === 1) {
               setMeta("未授權位置存取，請開啟定位權限後點擊「重新整理定位」");
             } else {
