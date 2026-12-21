@@ -43,7 +43,7 @@
     }
 
     .container {
-      max-width: 1140px;
+      max-width: 960px;
       margin: 0 auto;
     }
 
@@ -59,7 +59,7 @@
     }
 
     .title-group h1 {
-      font-size: 1.4rem;
+      font-size: 1.45rem;
       font-weight: 700;
       letter-spacing: 0.04em;
       color: var(--text-main);
@@ -69,32 +69,15 @@
       font-family: var(--font-mono);
       font-size: 0.8rem;
       color: var(--text-muted);
-      margin-top: 4px;
-    }
-
-    .controls {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-
-    .status-badge {
-      font-family: var(--font-mono);
-      font-size: 0.78rem;
-      padding: 5px 10px;
-      border-radius: 4px;
-      background-color: var(--bg-subcard);
-      border: 1px solid var(--border-color);
-      color: var(--accent-cyan);
+      margin-top: 3px;
     }
 
     button.btn-refresh {
       background-color: var(--bg-subcard);
       color: var(--text-main);
       border: 1px solid var(--accent-blue);
-      padding: 6px 14px;
-      border-radius: 4px;
+      padding: 7px 14px;
+      border-radius: 5px;
       font-size: 0.85rem;
       cursor: pointer;
       transition: background-color 0.15s ease;
@@ -110,9 +93,9 @@
       border: 1px solid var(--border-color);
       border-left: 3px solid var(--accent-cyan);
       border-radius: 6px;
-      padding: 12px 16px;
+      padding: 13px 16px;
       margin-bottom: 14px;
-      font-size: 0.92rem;
+      font-size: 0.94rem;
     }
 
     .advice-banner .label {
@@ -121,7 +104,6 @@
       letter-spacing: 0.05em;
       color: var(--accent-cyan);
       margin-bottom: 4px;
-      text-transform: uppercase;
     }
 
     .grid-main {
@@ -131,23 +113,22 @@
       margin-bottom: 14px;
     }
 
-    .grid-tri {
+    .grid-two {
       display: grid;
-      grid-template-columns: 1fr 1.15fr 1fr;
+      grid-template-columns: 1fr 1.1fr;
       gap: 14px;
-      margin-bottom: 14px;
     }
 
-    @media (max-width: 1024px) {
+    @media (max-width: 900px) {
       .grid-main {
         grid-template-columns: repeat(2, 1fr);
       }
-      .grid-tri {
+      .grid-two {
         grid-template-columns: 1fr;
       }
     }
 
-    @media (max-width: 520px) {
+    @media (max-width: 480px) {
       .grid-main {
         grid-template-columns: 1fr;
       }
@@ -163,8 +144,8 @@
     }
 
     .card-label {
-      font-size: 0.78rem;
-      letter-spacing: 0.05em;
+      font-size: 0.8rem;
+      letter-spacing: 0.04em;
       color: var(--text-muted);
       margin-bottom: 8px;
       display: flex;
@@ -189,7 +170,7 @@
 
     .card-sub {
       margin-top: 8px;
-      font-size: 0.84rem;
+      font-size: 0.85rem;
       color: var(--text-muted);
       font-family: var(--font-mono);
     }
@@ -200,7 +181,7 @@
     }
 
     .section-title {
-      font-size: 0.92rem;
+      font-size: 0.95rem;
       font-weight: 600;
       color: var(--text-main);
       margin-bottom: 12px;
@@ -226,13 +207,13 @@
     }
 
     .kv-item .k {
-      font-size: 0.75rem;
+      font-size: 0.76rem;
       color: var(--text-muted);
     }
 
     .kv-item .v {
       font-family: var(--font-mono);
-      font-size: 1.02rem;
+      font-size: 1.05rem;
       font-weight: 600;
       margin-top: 3px;
       color: var(--text-main);
@@ -249,12 +230,12 @@
       width: 100%;
       border-collapse: collapse;
       font-family: var(--font-mono);
-      font-size: 0.84rem;
+      font-size: 0.85rem;
     }
 
     th, td {
       text-align: left;
-      padding: 8px 10px;
+      padding: 9px 12px;
       border-bottom: 1px solid var(--border-color);
     }
 
@@ -262,7 +243,7 @@
       background-color: var(--bg-subcard);
       color: var(--text-muted);
       font-weight: 600;
-      font-size: 0.76rem;
+      font-size: 0.78rem;
       position: sticky;
       top: 0;
     }
@@ -273,17 +254,17 @@
 
     .hourly-list {
       list-style: none;
-      max-height: 485px;
+      max-height: 540px;
       overflow-y: auto;
       border: 1px solid var(--border-color);
       border-radius: 4px;
     }
 
     .hourly-list li {
-      padding: 9px 12px;
+      padding: 10px 14px;
       border-bottom: 1px solid var(--border-color);
       font-family: var(--font-mono);
-      font-size: 0.86rem;
+      font-size: 0.88rem;
       color: var(--text-main);
     }
 
@@ -297,9 +278,9 @@
 
     .tag {
       display: inline-block;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 3px;
-      font-size: 0.76rem;
+      font-size: 0.78rem;
       font-weight: 600;
       background-color: var(--bg-subcard);
       border: 1px solid var(--border-color);
@@ -310,20 +291,6 @@
     .c-sens { color: var(--accent-orange); border-color: rgba(251, 146, 60, 0.4); }
     .c-bad { color: var(--accent-red); border-color: rgba(248, 113, 113, 0.4); }
     .c-info { color: var(--accent-blue); border-color: rgba(56, 189, 248, 0.4); }
-
-    .diag-footer {
-      font-family: var(--font-mono);
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      background-color: var(--bg-card);
-      border: 1px solid var(--border-color);
-      border-radius: 6px;
-      padding: 10px 14px;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 8px;
-    }
   </style>
 </head>
 <body>
@@ -331,48 +298,45 @@
     <header>
       <div class="title-group">
         <h1>天氣及時預報</h1>
-        <div class="meta-bar" id="meta-coords">正在自動偵測 GPS 座標與高程網格...</div>
+        <div class="meta-bar" id="meta-status">正在取得定位與最新氣象...</div>
       </div>
-      <div class="controls">
-        <span class="status-badge" id="sys-status">自動初始化中</span>
-        <button class="btn-refresh" id="btn-refresh" type="button">重新整理定位</button>
-      </div>
+      <button class="btn-refresh" id="btn-refresh" type="button">重新整理定位</button>
     </header>
 
     <section class="advice-banner">
-      <div class="label">智慧穿衣與出門建議</div>
-      <div id="val-clothing-advice">正在綜合體感溫度、風速與短時降雨趨勢生成建議...</div>
+      <div class="label">穿衣與出門建議</div>
+      <div id="val-clothing-advice">正在生成建議...</div>
     </section>
 
     <section class="grid-main">
       <div class="card">
-        <div class="card-label"><span>推算氣溫</span><span id="temp-terrain-tag">--</span></div>
+        <div class="card-label"><span>氣溫</span></div>
         <div class="card-value"><span id="val-temp">--.-</span><span class="card-unit">°C</span></div>
         <div class="card-sub">體感溫度: <strong id="val-apparent">--</strong> °C</div>
       </div>
 
       <div class="card">
-        <div class="card-label"><span>合成風向與風速</span><span id="val-wind-deg">---°</span></div>
+        <div class="card-label"><span>風向與風速</span></div>
         <div class="card-value"><span id="val-wind-dir">--</span> <span id="val-wind-spd">--</span><span class="card-unit">m/s</span></div>
-        <div class="card-sub">地形效應: <strong id="val-terrain-regime">分析中</strong></div>
+        <div class="card-sub">風向角度: <strong id="val-wind-deg">---°</strong></div>
       </div>
 
       <div class="card">
-        <div class="card-label"><span>相對濕度與海平面氣壓</span><span>地面實測修正</span></div>
+        <div class="card-label"><span>相對濕度與氣壓</span></div>
         <div class="card-value"><span id="val-rh">--</span><span class="card-unit">%</span></div>
         <div class="card-sub">海平面氣壓: <strong id="val-mslp">----</strong> hPa</div>
       </div>
 
       <div class="card">
-        <div class="card-label"><span>空氣品質 (上風處加權)</span><span id="val-aqi-cat" class="tag">--</span></div>
-        <div class="card-value"><span id="val-aqi">--</span><span class="card-unit">US AQI</span></div>
+        <div class="card-label"><span>空氣品質</span><span id="val-aqi-cat" class="tag">--</span></div>
+        <div class="card-value"><span id="val-aqi">--</span><span class="card-unit">AQI</span></div>
         <div class="card-sub">PM2.5: <strong id="val-pm25">--</strong> / PM10: <strong id="val-pm10">--</strong> μg/m³</div>
       </div>
     </section>
 
-    <section class="grid-tri">
+    <section class="grid-two">
       <div class="card">
-        <div class="section-title"><span>未來 90 分鐘降水推演</span><span>每 10 分鐘</span></div>
+        <div class="section-title"><span>未來 90 分鐘降雨預報</span><span>每 10 分鐘</span></div>
         <div class="kv-list">
           <div class="kv-item" style="grid-column: span 2;">
             <div class="k">未來 90 分鐘降雨趨勢</div>
@@ -399,75 +363,24 @@
           <table>
             <thead>
               <tr>
-                <th>24時制時間區間</th>
+                <th>時間區間</th>
                 <th>降水強度</th>
               </tr>
             </thead>
             <tbody id="tbody-nowcast-90m">
-              <tr><td colspan="2">正在載入 90 分鐘降水時間軸...</td></tr>
+              <tr><td colspan="2">正在載入 90 分鐘預報...</td></tr>
             </tbody>
           </table>
         </div>
       </div>
 
       <div class="card">
-        <div class="section-title"><span>未來 24 小時逐時預報</span><span>12時制</span></div>
+        <div class="section-title"><span>未來 24 小時逐時預報</span></div>
         <ul class="hourly-list" id="list-hourly-24h">
-          <li>正在載入未來 24 小時逐時預報序列...</li>
+          <li>正在載入未來 24 小時預報...</li>
         </ul>
       </div>
-
-      <div class="card">
-        <div class="section-title"><span>50km 微氣候物理參數</span><span>空間內插</span></div>
-        <div class="kv-list" style="margin-bottom: 0;">
-          <div class="kv-item">
-            <div class="k">目標點海拔高度</div>
-            <div class="v" id="val-elev">--- m</div>
-          </div>
-          <div class="kv-item">
-            <div class="k">最近海岸距離與方位</div>
-            <div class="v" id="val-coast">--- km (--)</div>
-          </div>
-          <div class="kv-item">
-            <div class="k">50km 網格高程範圍</div>
-            <div class="v" id="val-elev-range">-- ~ -- m</div>
-          </div>
-          <div class="kv-item">
-            <div class="k">迎風/背風地形梯度</div>
-            <div class="v" id="val-orographic">--</div>
-          </div>
-          <div class="kv-item">
-            <div class="k">海陸風調節權重</div>
-            <div class="v" id="val-marine-weight">--</div>
-          </div>
-          <div class="kv-item">
-            <div class="k">50km 網格原始均溫</div>
-            <div class="v" id="val-raw-temp">-- °C</div>
-          </div>
-        </div>
-        <div style="margin-top: 14px;">
-          <div class="section-title" style="font-size: 0.82rem; margin-bottom: 8px;">周邊採樣網格環帶摘要</div>
-          <table>
-            <thead>
-              <tr>
-                <th>環帶距離</th>
-                <th>平均海拔</th>
-                <th>網格均溫</th>
-                <th>平均風速</th>
-              </tr>
-            </thead>
-            <tbody id="tbody-rings">
-              <tr><td colspan="4">正在彙整 25 個採樣網格...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
     </section>
-
-    <footer class="diag-footer">
-      <span id="diag-source">資料管線: Open-Meteo Elevation + Forecast (minutely_15 / hourly) + Air Quality</span>
-      <span id="diag-time">更新時間: --</span>
-    </footer>
   </div>
 
   <script>
@@ -702,8 +615,8 @@
         return parts.join("；") + "。";
       }
 
-      function setStatus(text) {
-        document.getElementById("sys-status").textContent = text;
+      function setMeta(text) {
+        document.getElementById("meta-status").textContent = text;
       }
 
       function buildApiEndpoint(subDomain, apiPath, paramsObj) {
@@ -716,15 +629,12 @@
       }
 
       async function runPipeline(coords) {
-        const { lat, lon, isFallback, reason } = coords;
+        const { lat, lon, isFallback } = coords;
         const grid = buildSamplingGrid(lat, lon);
         const latsParam = grid.map(p => p.lat).join(",");
         const lonsParam = grid.map(p => p.lon).join(",");
 
-        document.getElementById("meta-coords").textContent =
-          `座標: ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E ${isFallback ? `[預設測試點: 新北板橋${reason ? " - " + reason : ""}]` : "[GPS 即時定位]"}`;
-
-        setStatus("同步抓取高程、氣象與空氣品質網格...");
+        setMeta("正在更新即時氣象數據...");
 
         try {
           const elevUrl = buildApiEndpoint("api", "/v1/elevation", {
@@ -784,22 +694,21 @@
           const centerNode = nodes[0];
           const centerElev = centerNode.elevation;
 
+          // 1. 距海遠近權重
           let minSeaDist = null;
-          let seaBearingDir = "無近海";
           for (let i = 1; i < nodes.length; i++) {
             if (nodes[i].elevation <= 1.0) {
               if (minSeaDist === null || nodes[i].ringKm < minSeaDist) {
                 minSeaDist = nodes[i].ringKm;
-                seaBearingDir = nodes[i].dirName + "方";
               }
             }
           }
           const coastDistKm = minSeaDist !== null
             ? (centerElev <= 5 && minSeaDist === 10 ? 3.5 : minSeaDist)
             : 50;
-          const coastLabel = minSeaDist !== null ? `${Math.round(coastDistKm)} km (${seaBearingDir})` : "> 50 km (內陸)";
           const marineWeight = minSeaDist !== null ? Math.exp(-coastDistKm / 25) : 0.05;
 
+          // 2. 空間加權向量合成風場
           let sumU = 0;
           let sumV = 0;
           let sumW = 0;
@@ -819,6 +728,7 @@
           const synthWindDeg = (((Math.atan2(-meanU, -meanV) * 180) / Math.PI) + 360) % 360;
           const synthWindDir16 = degTo16Compass(synthWindDeg);
 
+          // 3. 地形梯度與迎風/背風面修正
           const upwindRad = (synthWindDeg * Math.PI) / 180;
           const upwindUx = Math.sin(upwindRad);
           const upwindVy = Math.cos(upwindRad);
@@ -839,27 +749,23 @@
           }
           const orographicIndex = orographicScore / slopeWeightSum;
 
-          let terrainRegime = "平原/盆地";
           let oroTempDelta = 0;
           let oroRhDelta = 0;
           if (orographicIndex > 2.2) {
-            terrainRegime = "迎風面 (地形抬升)";
             oroTempDelta = -Math.min(1.2, (orographicIndex - 2.2) * 0.08) * Math.min(1.5, synthWindSpd / 3);
             oroRhDelta = Math.min(8, (orographicIndex - 2.2) * 0.6);
           } else if (orographicIndex < -2.2) {
-            terrainRegime = "背風面 (下沉增溫)";
             oroTempDelta = Math.min(1.8, Math.abs(orographicIndex + 2.2) * 0.11) * Math.min(1.5, synthWindSpd / 3);
             oroRhDelta = -Math.min(10, Math.abs(orographicIndex + 2.2) * 0.8);
           }
 
+          // 4. 大氣直減率與海陸權重精算氣溫、濕度、氣壓
           let weightedBaseTemp = 0;
           let weightedBaseRh = 0;
           let weightedBaseMslp = 0;
           let baseWeightTotal = 0;
-          let rawTempSum = 0;
 
           nodes.forEach(n => {
-            rawTempSum += n.current.temperature_2m;
             const lapseCorrectedTemp = n.current.temperature_2m + ((n.elevation - centerElev) / 100) * 0.65;
             const nIsCoastal = n.elevation <= 15;
             const coastalSimilarity = (centerElev <= 30 && nIsCoastal) ? (1 + 0.35 * marineWeight) : 1.0;
@@ -871,13 +777,13 @@
             baseWeightTotal += distW;
           });
 
-          const rawGridMeanTemp = rawTempSum / nodes.length;
           const finalTemp = (weightedBaseTemp / baseWeightTotal) + oroTempDelta;
           const finalRhInt = Math.max(10, Math.min(100, Math.round((weightedBaseRh / baseWeightTotal) + oroRhDelta)));
           const finalMslpInt = Math.round(weightedBaseMslp / baseWeightTotal);
           const apparentTempInt = Math.round(calculateApparentTemp(finalTemp, finalRhInt, synthWindSpd));
           const windSpdInt = Math.round(synthWindSpd);
 
+          // 5. 今日累積雨量 & 預計接下來 60 分鐘時雨量 & 未來 90 分鐘 (每 10 分鐘)
           const nowLocal = new Date();
           const todayStr = centerNode.current.time.slice(0, 10);
           const currentHourIdx = centerNode.hourly.time.findIndex(t => t >= centerNode.current.time.slice(0, 13));
@@ -963,6 +869,7 @@
             slots90m.map(x => x.rateMmHr)
           );
 
+          // 6. 未來 24 小時逐時預報 (12時制)
           const tempCorrectionDelta = finalTemp - centerNode.current.temperature_2m;
           const hourly24Items = [];
           let maxPop24h = 0;
@@ -986,6 +893,7 @@
             hourly24Items.push(`${twTimeLabel}，${estTempInt}°，${weatherText}，降雨機率${popInt}%`);
           }
 
+          // 7. 空氣品質 (上風處傳輸加權)
           let aqiSum = 0;
           let pm25Sum = 0;
           let pm10Sum = 0;
@@ -1011,20 +919,19 @@
           const finalPm10Int = Math.round(pm10Sum / aqWSum);
           const aqiMeta = classifyAQI(finalAqiInt);
 
+          // 8. 穿衣建議
           const hasRainSoon = currentRateMmHr >= 0.1 || slots90m.some(s => s.rateMmHr >= 0.1) || currentPopInt >= 50;
           const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h);
 
+          // 9. 更新畫面
           document.getElementById("val-clothing-advice").textContent = clothingAdvice;
 
           document.getElementById("val-temp").textContent = finalTemp.toFixed(1);
-          document.getElementById("temp-terrain-tag").textContent =
-            `地形修正 ${tempCorrectionDelta >= 0 ? "+" : ""}${tempCorrectionDelta.toFixed(1)}°C`;
           document.getElementById("val-apparent").textContent = apparentTempInt;
 
           document.getElementById("val-wind-deg").textContent = `${Math.round(synthWindDeg)}°`;
           document.getElementById("val-wind-dir").textContent = synthWindDir16;
           document.getElementById("val-wind-spd").textContent = windSpdInt;
-          document.getElementById("val-terrain-regime").textContent = terrainRegime;
 
           document.getElementById("val-rh").textContent = finalRhInt;
           document.getElementById("val-mslp").textContent = finalMslpInt;
@@ -1053,56 +960,18 @@
             .map(line => `<li>${line}</li>`)
             .join("");
 
-          const allElevs = nodes.map(n => n.elevation);
-          const minElev = Math.min(...allElevs);
-          const maxElev = Math.max(...allElevs);
-
-          document.getElementById("val-elev").textContent = `${Math.round(centerElev)} m`;
-          document.getElementById("val-coast").textContent = coastLabel;
-          document.getElementById("val-elev-range").textContent = `${Math.round(minElev)} ~ ${Math.round(maxElev)} m`;
-          document.getElementById("val-orographic").textContent = `${orographicIndex >= 0 ? "+" : ""}${Math.round(orographicIndex)} m/km`;
-          document.getElementById("val-marine-weight").textContent = `${Math.round(marineWeight * 100)}%`;
-          document.getElementById("val-raw-temp").textContent = `${Math.round(rawGridMeanTemp)} °C`;
-
-          const ringSummaryGroups = [
-            { label: "中心點 (0 km)", list: nodes.filter(n => n.ringKm === 0) },
-            { label: "內環 (10 km)", list: nodes.filter(n => n.ringKm === 10) },
-            { label: "中環 (25 km)", list: nodes.filter(n => n.ringKm === 25) },
-            { label: "外環 (50 km)", list: nodes.filter(n => n.ringKm === 50) }
-          ];
-
-          document.getElementById("tbody-rings").innerHTML = ringSummaryGroups.map(g => {
-            const avgE = Math.round(g.list.reduce((a, b) => a + b.elevation, 0) / g.list.length);
-            const avgT = Math.round(g.list.reduce((a, b) => a + b.current.temperature_2m, 0) / g.list.length);
-            const avgW = Math.round(g.list.reduce((a, b) => a + b.current.wind_speed_10m, 0) / g.list.length);
-            return `
-              <tr>
-                <td>${g.label}</td>
-                <td>${avgE} m</td>
-                <td>${avgT} °C</td>
-                <td>${avgW} m/s</td>
-              </tr>
-            `;
-          }).join("");
-
           const nowStr = new Date().toLocaleTimeString("zh-TW", { hour12: false });
-          document.getElementById("diag-time").textContent = `最後更新: ${nowStr}`;
-          setStatus("即時資料同步完成");
+          setMeta(`${isFallback ? "預設位置 (新北板橋)" : "GPS 已定位"} · 更新於 ${nowStr}`);
         } catch (err) {
           console.error(err);
-          setStatus("資料連線異常，請重試");
+          setMeta("資料連線異常，請點擊重新整理");
         }
       }
 
       function initAutoGeolocation() {
-        setStatus("請求 GPS 定位中...");
-        if (!("geolocation" in navigator)) {
-          runPipeline({ ...FALLBACK_COORDS, reason: "瀏覽器不支援定位" });
-          return;
-        }
-
-        if (window.location.protocol === "file:") {
-          runPipeline({ ...FALLBACK_COORDS, reason: "本機檔案模式需透過 HTTPS 啟用 GPS" });
+        setMeta("正在取得 GPS 定位...");
+        if (!("geolocation" in navigator) || window.location.protocol === "file:") {
+          runPipeline(FALLBACK_COORDS);
           return;
         }
 
@@ -1115,7 +984,7 @@
             });
           },
           () => {
-            runPipeline({ ...FALLBACK_COORDS, reason: "未授權定位" });
+            runPipeline(FALLBACK_COORDS);
           },
           {
             enableHighAccuracy: true,
