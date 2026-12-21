@@ -706,6 +706,15 @@
         document.getElementById("sys-status").textContent = text;
       }
 
+      function buildApiEndpoint(subDomain, apiPath, paramsObj) {
+        const host = subDomain + ".open-meteo.com";
+        const u = new URL("https://" + host + apiPath);
+        Object.keys(paramsObj).forEach(k => {
+          u.searchParams.set(k, paramsObj[k]);
+        });
+        return u.toString();
+      }
+
       async function runPipeline(coords) {
         const { lat, lon, isFallback, reason } = coords;
         const grid = buildSamplingGrid(lat, lon);
@@ -718,9 +727,28 @@
         setStatus("同步抓取高程、氣象與空氣品質網格...");
 
         try {
-          const elevUrl = `https://open-meteo.com{latsParam}&longitude=${lonsParam}`;
-          const forecastUrl = `https://open-meteo.com{latsParam}&longitude=${lonsParam}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code&minutely_15=precipitation,precipitation_probability&hourly=temperature_2m,precipitation,precipitation_probability,weather_code&wind_speed_unit=ms&forecast_days=2&timezone=auto`;
-          const aqUrl = `https://open-meteo.com{latsParam}&longitude=${lonsParam}&current=us_aqi,pm10,pm2_5&timezone=auto`;
+          const elevUrl = buildApiEndpoint("api", "/v1/elevation", {
+            latitude: latsParam,
+            longitude: lonsParam
+          });
+
+          const forecastUrl = buildApiEndpoint("api", "/v1/forecast", {
+            latitude: latsParam,
+            longitude: lonsParam,
+            current: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code",
+            minutely_15: "precipitation,precipitation_probability",
+            hourly: "temperature_2m,precipitation,precipitation_probability,weather_code",
+            wind_speed_unit: "ms",
+            forecast_days: "2",
+            timezone: "auto"
+          });
+
+          const aqUrl = buildApiEndpoint("air-quality-api", "/v1/air-quality", {
+            latitude: latsParam,
+            longitude: lonsParam,
+            current: "us_aqi,pm10,pm2_5",
+            timezone: "auto"
+          });
 
           const [elevRes, fcRes, aqRes] = await Promise.all([
             fetch(elevUrl),
