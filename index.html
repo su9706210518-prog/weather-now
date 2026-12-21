@@ -94,7 +94,7 @@
       border-left: 3px solid var(--accent-cyan);
       border-radius: 6px;
       padding: 13px 16px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       font-size: 0.94rem;
     }
 
@@ -106,9 +106,24 @@
       margin-bottom: 4px;
     }
 
+    .aqi-banner {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin-bottom: 14px;
+      font-family: var(--font-mono);
+      font-size: 0.92rem;
+      color: var(--text-main);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
     .grid-main {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(3, 1fr);
       gap: 14px;
       margin-bottom: 14px;
     }
@@ -119,17 +134,11 @@
       gap: 14px;
     }
 
-    @media (max-width: 900px) {
+    @media (max-width: 820px) {
       .grid-main {
-        grid-template-columns: repeat(2, 1fr);
-      }
-      .grid-two {
         grid-template-columns: 1fr;
       }
-    }
-
-    @media (max-width: 480px) {
-      .grid-main {
+      .grid-two {
         grid-template-columns: 1fr;
       }
     }
@@ -141,6 +150,7 @@
       padding: 16px;
       display: flex;
       flex-direction: column;
+      justify-content: center;
     }
 
     .card-label {
@@ -148,9 +158,6 @@
       letter-spacing: 0.04em;
       color: var(--text-muted);
       margin-bottom: 8px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
     }
 
     .card-value {
@@ -170,14 +177,41 @@
 
     .card-sub {
       margin-top: 8px;
-      font-size: 0.85rem;
+      font-size: 0.88rem;
       color: var(--text-muted);
       font-family: var(--font-mono);
     }
 
-    .highlight-trend {
+    .dual-line-metric {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 1.08rem;
+      color: var(--text-main);
+    }
+
+    .dual-line-metric .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 4px 0;
+      border-bottom: 1px dashed rgba(38, 50, 71, 0.8);
+    }
+
+    .dual-line-metric .row:last-child {
+      border-bottom: none;
+    }
+
+    .dual-line-metric .k {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    .dual-line-metric strong {
       font-size: 1.25rem;
-      color: var(--accent-cyan);
+      font-weight: 700;
+      color: var(--text-main);
     }
 
     .section-title {
@@ -255,7 +289,7 @@
       display: inline-block;
       padding: 2px 8px;
       border-radius: 3px;
-      font-size: 0.78rem;
+      font-size: 0.82rem;
       font-weight: 600;
       background-color: var(--bg-subcard);
       border: 1px solid var(--border-color);
@@ -282,6 +316,12 @@
       <div id="val-clothing-advice">等待定位完成後生成建議...</div>
     </section>
 
+    <section class="aqi-banner">
+      <span>空氣品質：</span>
+      <span id="val-aqi-cat" class="tag">--</span>
+      <span>，<strong id="val-aqi">--</strong> AQI（PM2.5: <strong id="val-pm25">--</strong> / PM10: <strong id="val-pm10">--</strong> μg/m³）</span>
+    </section>
+
     <section class="grid-main">
       <div class="card">
         <div class="card-label"><span>氣溫</span></div>
@@ -297,14 +337,10 @@
 
       <div class="card">
         <div class="card-label"><span>相對濕度與氣壓</span></div>
-        <div class="card-value"><span id="val-rh">--</span><span class="card-unit">%</span></div>
-        <div class="card-sub">海平面氣壓: <strong id="val-mslp">----</strong> hPa</div>
-      </div>
-
-      <div class="card">
-        <div class="card-label"><span>空氣品質</span><span id="val-aqi-cat" class="tag">--</span></div>
-        <div class="card-value"><span id="val-aqi">--</span><span class="card-unit">AQI</span></div>
-        <div class="card-sub">PM2.5: <strong id="val-pm25">--</strong> / PM10: <strong id="val-pm10">--</strong> μg/m³</div>
+        <div class="dual-line-metric">
+          <div class="row"><span class="k">相對濕度:</span><span><strong id="val-rh">--</strong>%</span></div>
+          <div class="row"><span class="k">海平面氣壓:</span><span><strong id="val-mslp">----</strong> hPa</span></div>
+        </div>
       </div>
     </section>
 
@@ -312,10 +348,6 @@
       <div class="card">
         <div class="section-title"><span>未來 90 分鐘降雨預報</span></div>
         <div class="kv-list">
-          <div class="kv-item" style="grid-column: span 2;">
-            <div class="k">未來 90 分鐘降雨趨勢</div>
-            <div class="v highlight-trend" id="val-rain-trend">--</div>
-          </div>
           <div class="kv-item">
             <div class="k">當前降雨機率</div>
             <div class="v"><span id="val-pop">--</span> %</div>
@@ -486,59 +518,6 @@
         return { label: "危害", cls: "c-bad" };
       }
 
-      function determine90MinRainTrend(currentRate, slotRates10m) {
-        const WET_THRESH = 0.1;
-        const isRainingNow = currentRate >= WET_THRESH || slotRates10m[0] >= WET_THRESH;
-        const anyRainIn90m = slotRates10m.some(v => v >= WET_THRESH);
-        const allRainIn90m = slotRates10m.every(v => v >= WET_THRESH);
-
-        if (!isRainingNow) {
-          if (!anyRainIn90m) {
-            return "無";
-          }
-          for (let i = 0; i < slotRates10m.length; i++) {
-            if (slotRates10m[i] >= WET_THRESH) {
-              const prevVal = i === 0 ? currentRate : slotRates10m[i - 1];
-              const currVal = slotRates10m[i];
-              const frac = currVal > prevVal
-                ? Math.max(0, Math.min(1, (WET_THRESH - prevVal) / (currVal - prevVal)))
-                : 0.5;
-              const minutes = Math.max(1, Math.min(90, Math.round((i + frac) * 10)));
-              return `預計 ${minutes} 分鐘後降水`;
-            }
-          }
-          return "預計 10 分鐘後降水";
-        }
-
-        if (!allRainIn90m) {
-          for (let i = 0; i < slotRates10m.length; i++) {
-            if (slotRates10m[i] < WET_THRESH) {
-              const prevVal = i === 0 ? currentRate : slotRates10m[i - 1];
-              const currVal = slotRates10m[i];
-              const frac = prevVal > currVal
-                ? Math.max(0, Math.min(1, (prevVal - WET_THRESH) / (prevVal - currVal)))
-                : 0.5;
-              const minutes = Math.max(1, Math.min(90, Math.round((i + frac) * 10)));
-              return `預計降雨於 ${minutes} 分鐘後結束`;
-            }
-          }
-        }
-
-        const startRate = Math.max(currentRate, slotRates10m[0]);
-        const avgFuture = slotRates10m.reduce((a, b) => a + b, 0) / slotRates10m.length;
-        const endRate = slotRates10m[slotRates10m.length - 1];
-        const delta = (avgFuture * 0.5 + endRate * 0.5) - startRate;
-        const relChange = startRate > 0 ? delta / startRate : 0;
-
-        if (delta > 0.35 || relChange > 0.2) {
-          return "增強";
-        }
-        if (delta < -0.35 || relChange < -0.2) {
-          return "減弱";
-        }
-        return "持平";
-      }
-
       function generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h) {
         const parts = [];
 
@@ -651,7 +630,6 @@
           const centerNode = nodes[0];
           const centerElev = centerNode.elevation;
 
-          // 1. 距海遠近權重
           let minSeaDist = null;
           for (let i = 1; i < nodes.length; i++) {
             if (nodes[i].elevation <= 1.0) {
@@ -665,7 +643,6 @@
             : 50;
           const marineWeight = minSeaDist !== null ? Math.exp(-coastDistKm / 25) : 0.05;
 
-          // 2. 空間加權向量合成風場
           let sumU = 0;
           let sumV = 0;
           let sumW = 0;
@@ -685,7 +662,6 @@
           const synthWindDeg = (((Math.atan2(-meanU, -meanV) * 180) / Math.PI) + 360) % 360;
           const synthWindDir16 = degTo16Compass(synthWindDeg);
 
-          // 3. 地形梯度與迎風/背風面修正
           const upwindRad = (synthWindDeg * Math.PI) / 180;
           const upwindUx = Math.sin(upwindRad);
           const upwindVy = Math.cos(upwindRad);
@@ -716,7 +692,6 @@
             oroRhDelta = -Math.min(10, Math.abs(orographicIndex + 2.2) * 0.8);
           }
 
-          // 4. 大氣直減率與海陸權重精算氣溫、濕度、氣壓
           let weightedBaseTemp = 0;
           let weightedBaseRh = 0;
           let weightedBaseMslp = 0;
@@ -740,7 +715,6 @@
           const apparentTempInt = Math.round(calculateApparentTemp(finalTemp, finalRhInt, synthWindSpd));
           const windSpdInt = Math.round(synthWindSpd);
 
-          // 5. 今日累積雨量 & 預計接下來 60 分鐘時雨量 & 未來 90 分鐘 (每 10 分鐘)
           const nowLocal = new Date();
           const todayStr = centerNode.current.time.slice(0, 10);
           const currentHourIdx = centerNode.hourly.time.findIndex(t => t >= centerNode.current.time.slice(0, 13));
@@ -821,12 +795,6 @@
               : (centerNode.hourly.precipitation_probability[safeCurrHourIdx] || 0)
           );
 
-          const rainTrend90m = determine90MinRainTrend(
-            currentRateMmHr,
-            slots90m.map(x => x.rateMmHr)
-          );
-
-          // 6. 未來 24 小時逐時預報 (12時制)
           const tempCorrectionDelta = finalTemp - centerNode.current.temperature_2m;
           const hourly24Items = [];
           let maxPop24h = 0;
@@ -850,7 +818,6 @@
             hourly24Items.push(`${twTimeLabel}，${estTempInt}°，${weatherText}，降雨機率${popInt}%`);
           }
 
-          // 7. 空氣品質 (上風處傳輸加權)
           let aqiSum = 0;
           let pm25Sum = 0;
           let pm10Sum = 0;
@@ -876,12 +843,17 @@
           const finalPm10Int = Math.round(pm10Sum / aqWSum);
           const aqiMeta = classifyAQI(finalAqiInt);
 
-          // 8. 穿衣建議
           const hasRainSoon = currentRateMmHr >= 0.1 || slots90m.some(s => s.rateMmHr >= 0.1) || currentPopInt >= 50;
           const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h);
 
-          // 9. 更新畫面（顯示經緯度、海拔高度與純粹天氣預報）
           document.getElementById("val-clothing-advice").textContent = clothingAdvice;
+
+          const aqiBadge = document.getElementById("val-aqi-cat");
+          aqiBadge.textContent = aqiMeta.label;
+          aqiBadge.className = `tag ${aqiMeta.cls}`;
+          document.getElementById("val-aqi").textContent = finalAqiInt;
+          document.getElementById("val-pm25").textContent = finalPm25Int;
+          document.getElementById("val-pm10").textContent = finalPm10Int;
 
           document.getElementById("val-temp").textContent = finalTemp.toFixed(1);
           document.getElementById("val-apparent").textContent = apparentTempInt;
@@ -893,14 +865,6 @@
           document.getElementById("val-rh").textContent = finalRhInt;
           document.getElementById("val-mslp").textContent = finalMslpInt;
 
-          document.getElementById("val-aqi").textContent = finalAqiInt;
-          const aqiBadge = document.getElementById("val-aqi-cat");
-          aqiBadge.textContent = aqiMeta.label;
-          aqiBadge.className = `tag ${aqiMeta.cls}`;
-          document.getElementById("val-pm25").textContent = finalPm25Int;
-          document.getElementById("val-pm10").textContent = finalPm10Int;
-
-          document.getElementById("val-rain-trend").textContent = rainTrend90m;
           document.getElementById("val-pop").textContent = currentPopInt;
           document.getElementById("val-rain-intensity").textContent = currentIntensityText;
           document.getElementById("val-daily-rain").textContent = dailyAccumMm.toFixed(1);
