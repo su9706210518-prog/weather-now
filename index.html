@@ -132,13 +132,6 @@
       justify-content: center;
     }
 
-    .card-label {
-      font-size: 0.8rem;
-      letter-spacing: 0.04em;
-      color: var(--text-muted);
-      margin-bottom: 8px;
-    }
-
     .card-value {
       font-family: var(--font-mono);
       font-size: 1.75rem;
@@ -147,7 +140,6 @@
       line-height: 1.25;
     }
 
-    /* 強制雙獨立行結構 */
     .two-lines-box {
       font-family: var(--font-mono);
       font-size: 1.08rem;
@@ -172,7 +164,6 @@
       margin: 8px 0;
     }
 
-    /* 體感溫度下方的直接建議文字 */
     .inline-advice {
       margin-top: 10px;
       padding-top: 10px;
@@ -236,9 +227,6 @@
       font-family: var(--font-mono);
       font-size: 0.88rem;
       color: var(--text-main);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
     }
 
     .plain-list li:nth-child(odd) {
@@ -282,7 +270,7 @@
 
     <!-- 三大核心指標卡片 -->
     <section class="grid-main">
-      <!-- 卡片 1：氣溫、體感溫度，以及直接放在下方的建議文字（無標題） -->
+      <!-- 卡片 1：氣溫、體感溫度與建議 -->
       <div class="card">
         <div class="two-lines-box">
           <p><span class="k">氣溫: </span><strong id="val-temp">--.-</strong> °C</p>
@@ -292,13 +280,12 @@
         <div class="inline-advice" id="val-clothing-advice">等待定位完成後生成建議...</div>
       </div>
 
-      <!-- 卡片 2：風向、角度與風速合併為「東風91°，5m/s」 -->
+      <!-- 卡片 2：移除標題，直接保留風向、角度與風速資料 -->
       <div class="card">
-        <div class="card-label"><span>風向與風速</span></div>
         <div class="card-value"><span id="val-wind-combined">-- ---°，--m/s</span></div>
       </div>
 
-      <!-- 卡片 3：相對濕度與海平面氣壓兩獨立行 -->
+      <!-- 卡片 3：相對濕度與海平面氣壓 -->
       <div class="card">
         <div class="two-lines-box">
           <p><span class="k">相對濕度: </span><strong id="val-rh">--</strong>%</p>
@@ -838,7 +825,7 @@
 
           document.getElementById("list-nowcast-90m").innerHTML = slots90m.map(s => {
             const isWet = s.intensityText !== "無降水";
-            return `<li class="${isWet ? "wet" : ""}"><span>${s.rangeLabel}</span><span>${s.intensityText}</span></li>`;
+            return `<li class="${isWet ? "wet" : ""}">${s.rangeLabel}，${s.intensityText}</li>`;
           }).join("");
 
           document.getElementById("list-hourly-24h").innerHTML = hourly24Items
