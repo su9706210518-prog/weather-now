@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="天氣及時預報" />
+  <meta name="application-name" content="天氣及時預報" />
+  <meta name="theme-color" content="#0b0f17" />
+  <title>天氣及時預報</title>
+  <style>
+    :root {
+      --bg-primary: #0b0f17;
+      --bg-card: #131a26;
+      --bg-subcard: #192231;
+      --border-color: #263247;
+      --text-main: #e6edf7;
+      --text-muted: #8b9bb4;
+      --accent-blue: #38bdf8;
+      --accent-cyan: #22d3ee;
+      --accent-green: #34d399;
+      --accent-yellow: #fbbf24;
+      --accent-orange: #fb923c;
+      --accent-red: #f87171;
+      --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans TC", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: var(--bg-primary);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      padding: max(16px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)) 16px;
+    }
+
+    .container {
+      max-width: 1140px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .title-group h1 {
+      font-size: 1.4rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--text-main);
+    }
+
+    .meta-bar {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .status-badge {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      padding: 5px 10px;
+      border-radius: 4px;
+      background-color: var(--bg-subcard);
+      border: 1px solid var(--border-color);
+      color: var(--accent-cyan);
+    }
+
+    button.btn-refresh {
+      background-color: var(--bg-subcard);
+      color: var(--text-main);
+      border: 1px solid var(--accent-blue);
+      padding: 6px 14px;
+      border-radius: 4px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+
+    button.btn-refresh:active,
+    button.btn-refresh:hover {
+      background-color: rgba(56, 189, 248, 0.2);
+    }
+
+    .advice-banner {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-left: 3px solid var(--accent-cyan);
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin-bottom: 14px;
+      font-size: 0.92rem;
+    }
+
+    .advice-banner .label {
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--accent-cyan);
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+
+    .grid-main {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+
+    .grid-tri {
+      display: grid;
+      grid-template-columns: 1fr 1.15fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+
+    @media (max-width: 1024px) {
+      .grid-main {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .grid-tri {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 520px) {
+      .grid-main {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .card-label {
+      font-size: 0.78rem;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .card-value {
+      font-family: var(--font-mono);
+      font-size: 2rem;
+      font-weight: 700;
+      color: var(--text-main);
+      line-height: 1.15;
+    }
+
+    .card-unit {
+      font-size: 0.95rem;
+      font-weight: 400;
+      color: var(--text-muted);
+      margin-left: 4px;
+    }
+
+    .card-sub {
+      margin-top: 8px;
+      font-size: 0.84rem;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .highlight-trend {
+      font-size: 1.25rem;
+      color: var(--accent-cyan);
+    }
+
+    .section-title {
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--text-main);
+      margin-bottom: 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .kv-list {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .kv-item {
+      background-color: var(--bg-subcard);
+      padding: 10px 12px;
+      border-radius: 4px;
+      border: 1px solid var(--border-color);
+    }
+
+    .kv-item .k {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .kv-item .v {
+      font-family: var(--font-mono);
+      font-size: 1.02rem;
+      font-weight: 600;
+      margin-top: 3px;
+      color: var(--text-main);
+    }
+
+    .scroll-box {
+      max-height: 410px;
+      overflow-y: auto;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 0.84rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    th {
+      background-color: var(--bg-subcard);
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 0.76rem;
+      position: sticky;
+      top: 0;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .hourly-list {
+      list-style: none;
+      max-height: 485px;
+      overflow-y: auto;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+    }
+
+    .hourly-list li {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border-color);
+      font-family: var(--font-mono);
+      font-size: 0.86rem;
+      color: var(--text-main);
+    }
+
+    .hourly-list li:nth-child(odd) {
+      background-color: rgba(25, 34, 49, 0.45);
+    }
+
+    .hourly-list li:last-child {
+      border-bottom: none;
+    }
+
+    .tag {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 3px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background-color: var(--bg-subcard);
+      border: 1px solid var(--border-color);
+    }
+
+    .c-good { color: var(--accent-green); border-color: rgba(52, 211, 153, 0.4); }
+    .c-mod { color: var(--accent-yellow); border-color: rgba(251, 191, 36, 0.4); }
+    .c-sens { color: var(--accent-orange); border-color: rgba(251, 146, 60, 0.4); }
+    .c-bad { color: var(--accent-red); border-color: rgba(248, 113, 113, 0.4); }
+    .c-info { color: var(--accent-blue); border-color: rgba(56, 189, 248, 0.4); }
+
+    .diag-footer {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title-group">
+        <h1>天氣及時預報</h1>
+        <div class="meta-bar" id="meta-coords">正在自動偵測 GPS 座標與高程網格...</div>
+      </div>
+      <div class="controls">
+        <span class="status-badge" id="sys-status">自動初始化中</span>
+        <button class="btn-refresh" id="btn-refresh" type="button">重新整理定位</button>
+      </div>
+    </header>
+
+    <section class="advice-banner">
+      <div class="label">智慧穿衣與出門建議</div>
+      <div id="val-clothing-advice">正在綜合體感溫度、風速與短時降雨趨勢生成建議...</div>
+    </section>
+
+    <section class="grid-main">
+      <div class="card">
+        <div class="card-label"><span>推算氣溫</span><span id="temp-terrain-tag">--</span></div>
+        <div class="card-value"><span id="val-temp">--.-</span><span class="card-unit">°C</span></div>
+        <div class="card-sub">體感溫度: <strong id="val-apparent">--</strong> °C</div>
+      </div>
+
+      <div class="card">
+        <div class="card-label"><span>合成風向與風速</span><span id="val-wind-deg">---°</span></div>
+        <div class="card-value"><span id="val-wind-dir">--</span> <span id="val-wind-spd">--</span><span class="card-unit">m/s</span></div>
+        <div class="card-sub">地形效應: <strong id="val-terrain-regime">分析中</strong></div>
+      </div>
+
+      <div class="card">
+        <div class="card-label"><span>相對濕度與海平面氣壓</span><span>地面實測修正</span></div>
+        <div class="card-value"><span id="val-rh">--</span><span class="card-unit">%</span></div>
+        <div class="card-sub">海平面氣壓: <strong id="val-mslp">----</strong> hPa</div>
+      </div>
+
+      <div class="card">
+        <div class="card-label"><span>空氣品質 (上風處加權)</span><span id="val-aqi-cat" class="tag">--</span></div>
+        <div class="card-value"><span id="val-aqi">--</span><span class="card-unit">US AQI</span></div>
+        <div class="card-sub">PM2.5: <strong id="val-pm25">--</strong> / PM10: <strong id="val-pm10">--</strong> μg/m³</div>
+      </div>
+    </section>
+
+    <section class="grid-tri">
+      <div class="card">
+        <div class="section-title"><span>未來 90 分鐘降水推演</span><span>每 10 分鐘</span></div>
+        <div class="kv-list">
+          <div class="kv-item" style="grid-column: span 2;">
+            <div class="k">未來 90 分鐘降雨趨勢</div>
+            <div class="v highlight-trend" id="val-rain-trend">計算中...</div>
+          </div>
+          <div class="kv-item">
+            <div class="k">當前降雨機率</div>
+            <div class="v"><span id="val-pop">--</span> %</div>
+          </div>
+          <div class="kv-item">
+            <div class="k">當前降水強度</div>
+            <div class="v" id="val-rain-intensity">--</div>
+          </div>
+          <div class="kv-item">
+            <div class="k">今日累積雨量</div>
+            <div class="v"><span id="val-daily-rain">-.-</span> mm</div>
+          </div>
+          <div class="kv-item">
+            <div class="k">預計接下來 60 分鐘時雨量</div>
+            <div class="v"><span id="val-next-60m-rain">-.-</span> mm/h</div>
+          </div>
+        </div>
+        <div class="scroll-box">
+          <table>
+            <thead>
+              <tr>
+                <th>24時制時間區間</th>
+                <th>降水強度</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-nowcast-90m">
+              <tr><td colspan="2">正在載入 90 分鐘降水時間軸...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title"><span>未來 24 小時逐時預報</span><span>12時制</span></div>
+        <ul class="hourly-list" id="list-hourly-24h">
+          <li>正在載入未來 24 小時逐時預報序列...</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="section-title"><span>50km 微氣候物理參數</span><span>空間內插</span></div>
+        <div class="kv-list" style="margin-bottom: 0;">
+          <div class="kv-item">
+            <div class="k">目標點海拔高度</div>
+            <div class="v" id="val-elev">--- m</div>
+          </div>
+          <div class="kv-item">
+            <div class="k">最近海岸距離與方位</div>
+            <div class="v" id="val-coast">--- km (--)</div>
+          </div>
+          <div class="kv-item">
+            <div class="k">50km 網格高程範圍</div>
+            <div class="v" id="val-elev-range">-- ~ -- m</div>
+          </div>
+          <div class="kv-item">
+            <div class="k">迎風/背風地形梯度</div>
+            <div class="v" id="val-orographic">--</div>
+          </div>
+          <div class="kv-item">
+            <div class="k">海陸風調節權重</div>
+            <div class="v" id="val-marine-weight">--</div>
+          </div>
+          <div class="kv-item">
+            <div class="k">50km 網格原始均溫</div>
+            <div class="v" id="val-raw-temp">-- °C</div>
+          </div>
+        </div>
+        <div style="margin-top: 14px;">
+          <div class="section-title" style="font-size: 0.82rem; margin-bottom: 8px;">周邊採樣網格環帶摘要</div>
+          <table>
+            <thead>
+              <tr>
+                <th>環帶距離</th>
+                <th>平均海拔</th>
+                <th>網格均溫</th>
+                <th>平均風速</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-rings">
+              <tr><td colspan="4">正在彙整 25 個採樣網格...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <footer class="diag-footer">
+      <span id="diag-source">資料管線: Open-Meteo Elevation + Forecast (minutely_15 / hourly) + Air Quality</span>
+      <span id="diag-time">更新時間: --</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const FALLBACK_COORDS = {
+        lat: 25.0120,
+        lon: 121.4657,
+        isFallback: true
+      };
+
+      const COMPASS_16 = [
+        "北", "北北東", "東北", "東北東",
+        "東", "東南東", "東南", "南南東",
+        "南", "南南西", "西南", "西南西",
+        "西", "西北西", "西北", "北北西"
+      ];
+
+      const DIRS_8 = [
+        { name: "北", deg: 0 },
+        { name: "東北", deg: 45 },
+        { name: "東", deg: 90 },
+        { name: "東南", deg: 135 },
+        { name: "南", deg: 180 },
+        { name: "西南", deg: 225 },
+        { name: "西", deg: 270 },
+        { name: "西北", deg: 315 }
+      ];
+
+      const DIST_RINGS_KM = [10, 25, 50];
+
+      function destinationPoint(lat, lon, distKm, bearingDeg) {
+        const R = 6371.0;
+        const brng = (bearingDeg * Math.PI) / 180;
+        const lat1 = (lat * Math.PI) / 180;
+        const lon1 = (lon * Math.PI) / 180;
+        const dR = distKm / R;
+
+        const lat2 = Math.asin(
+          Math.sin(lat1) * Math.cos(dR) +
+          Math.cos(lat1) * Math.sin(dR) * Math.cos(brng)
+        );
+        const lon2 = lon1 + Math.atan2(
+          Math.sin(brng) * Math.sin(dR) * Math.cos(lat1),
+          Math.cos(dR) - Math.sin(lat1) * Math.sin(lat2)
+        );
+
+        return {
+          lat: Number(((lat2 * 180) / Math.PI).toFixed(5)),
+          lon: Number(((lon2 * 180) / Math.PI).toFixed(5))
+        };
+      }
+
+      function buildSamplingGrid(centerLat, centerLon) {
+        const points = [
+          { id: 0, ringKm: 0, dirName: "中心", bearingDeg: 0, lat: centerLat, lon: centerLon }
+        ];
+        let idCounter = 1;
+        for (const dist of DIST_RINGS_KM) {
+          for (const d of DIRS_8) {
+            const pt = destinationPoint(centerLat, centerLon, dist, d.deg);
+            points.push({
+              id: idCounter++,
+              ringKm: dist,
+              dirName: d.name,
+              bearingDeg: d.deg,
+              lat: pt.lat,
+              lon: pt.lon
+            });
+          }
+        }
+        return points;
+      }
+
+      function degTo16Compass(deg) {
+        const norm = ((deg % 360) + 360) % 360;
+        const idx = Math.round(norm / 22.5) % 16;
+        return COMPASS_16[idx] + "風";
+      }
+
+      function classifyRainIntensity(mmPerHour) {
+        if (mmPerHour <= 0.05) return "無";
+        if (mmPerHour < 1.0) return "毛毛雨";
+        if (mmPerHour < 4.0) return "小雨";
+        if (mmPerHour < 15.0) return "中雨";
+        if (mmPerHour < 40.0) return "大雨";
+        return "豪雨";
+      }
+
+      function wmoCodeToText(code) {
+        if (code === 0) return "晴天";
+        if (code === 1) return "大致晴朗";
+        if (code === 2) return "多雲";
+        if (code === 3) return "陰天";
+        if (code === 45 || code === 48) return "有霧";
+        if (code >= 51 && code <= 55) return "毛毛雨";
+        if (code === 56 || code === 57) return "凍毛毛雨";
+        if (code === 61) return "小雨";
+        if (code === 63) return "中雨";
+        if (code === 65) return "大雨";
+        if (code === 66 || code === 67) return "凍雨";
+        if (code >= 71 && code <= 77) return "降雪";
+        if (code === 80) return "短暫陣雨";
+        if (code === 81) return "陣雨";
+        if (code === 82) return "強陣雨";
+        if (code === 85 || code === 86) return "陣雪";
+        if (code === 95) return "雷雨";
+        if (code === 96 || code === 99) return "雷雨伴隨冰雹";
+        return "多雲";
+      }
+
+      function formatTaiwan12Hour(hour24) {
+        if (hour24 >= 0 && hour24 < 5) {
+          const h12 = hour24 === 0 ? 12 : hour24;
+          return `凌晨${h12}時`;
+        }
+        if (hour24 >= 5 && hour24 < 12) {
+          return `上午${hour24}時`;
+        }
+        if (hour24 === 12) {
+          return "中午12時";
+        }
+        if (hour24 >= 13 && hour24 < 18) {
+          return `下午${hour24 - 12}時`;
+        }
+        return `晚上${hour24 - 12}時`;
+      }
+
+      function formatHHMM24(dateObj) {
+        const hh = String(dateObj.getHours()).padStart(2, "0");
+        const mm = String(dateObj.getMinutes()).padStart(2, "0");
+        return `${hh}:${mm}`;
+      }
+
+      function calculateApparentTemp(tempC, rhPercent, windMs) {
+        const e = (rhPercent / 100) * 6.105 * Math.exp((17.27 * tempC) / (237.7 + tempC));
+        return tempC + 0.33 * e - 0.70 * windMs - 4.00;
+      }
+
+      function classifyAQI(aqi) {
+        if (aqi <= 50) return { label: "良好", cls: "c-good" };
+        if (aqi <= 100) return { label: "普通", cls: "c-mod" };
+        if (aqi <= 150) return { label: "對敏感族群不健康", cls: "c-sens" };
+        if (aqi <= 200) return { label: "對所有族群不健康", cls: "c-bad" };
+        if (aqi <= 300) return { label: "非常不健康", cls: "c-bad" };
+        return { label: "危害", cls: "c-bad" };
+      }
+
+      function determine90MinRainTrend(currentRate, slotRates10m) {
+        const WET_THRESH = 0.1;
+        const isRainingNow = currentRate >= WET_THRESH || slotRates10m[0] >= WET_THRESH;
+        const anyRainIn90m = slotRates10m.some(v => v >= WET_THRESH);
+        const allRainIn90m = slotRates10m.every(v => v >= WET_THRESH);
+
+        if (!isRainingNow) {
+          if (!anyRainIn90m) {
+            return "無";
+          }
+          for (let i = 0; i < slotRates10m.length; i++) {
+            if (slotRates10m[i] >= WET_THRESH) {
+              const prevVal = i === 0 ? currentRate : slotRates10m[i - 1];
+              const currVal = slotRates10m[i];
+              const frac = currVal > prevVal
+                ? Math.max(0, Math.min(1, (WET_THRESH - prevVal) / (currVal - prevVal)))
+                : 0.5;
+              const minutes = Math.max(1, Math.min(90, Math.round((i + frac) * 10)));
+              return `預計 ${minutes} 分鐘後降水`;
+            }
+          }
+          return "預計 10 分鐘後降水";
+        }
+
+        if (!allRainIn90m) {
+          for (let i = 0; i < slotRates10m.length; i++) {
+            if (slotRates10m[i] < WET_THRESH) {
+              const prevVal = i === 0 ? currentRate : slotRates10m[i - 1];
+              const currVal = slotRates10m[i];
+              const frac = prevVal > currVal
+                ? Math.max(0, Math.min(1, (prevVal - WET_THRESH) / (prevVal - currVal)))
+                : 0.5;
+              const minutes = Math.max(1, Math.min(90, Math.round((i + frac) * 10)));
+              return `預計降雨於 ${minutes} 分鐘後結束`;
+            }
+          }
+        }
+
+        const startRate = Math.max(currentRate, slotRates10m[0]);
+        const avgFuture = slotRates10m.reduce((a, b) => a + b, 0) / slotRates10m.length;
+        const endRate = slotRates10m[slotRates10m.length - 1];
+        const delta = (avgFuture * 0.5 + endRate * 0.5) - startRate;
+        const relChange = startRate > 0 ? delta / startRate : 0;
+
+        if (delta > 0.35 || relChange > 0.2) {
+          return "增強";
+        }
+        if (delta < -0.35 || relChange < -0.2) {
+          return "減弱";
+        }
+        return "持平";
+      }
+
+      function generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h) {
+        const parts = [];
+
+        if (apparentTempInt <= 12) {
+          parts.push("體感寒冷，建議穿著厚羽絨衣、羊毛大衣並搭配圍巾保暖");
+        } else if (apparentTempInt <= 16) {
+          parts.push("體感偏冷，建議採洋蔥式穿法，外搭防風夾克或厚針織外套");
+        } else if (apparentTempInt <= 20) {
+          parts.push("體感微涼舒適，建議長袖上衣搭配薄外套或針織衫");
+        } else if (apparentTempInt <= 25) {
+          parts.push("體感溫和宜人，穿著輕便長袖或短袖搭配薄外搭即可");
+        } else if (apparentTempInt <= 29) {
+          parts.push("體感偏熱，建議穿著透氣短袖與輕薄長褲/短褲");
+        } else {
+          parts.push("體感炎熱，建議穿著排汗涼感衣物並注意補充水分與防曬");
+        }
+
+        if (windSpdInt >= 8) {
+          parts.push("目前風勢強勁，騎車或戶外活動務必加穿防風外層");
+        } else if (windSpdInt >= 5) {
+          parts.push("現場有一定風勢，建議備妥薄風衣避免吹風著涼");
+        }
+
+        if (hasRainSoon) {
+          parts.push("短時內有明顯降雨訊號，出門請務必攜帶雨具並穿著防滑防水鞋款");
+        } else if (maxPop24h >= 40) {
+          parts.push(`未來 24 小時最高降雨機率達 ${maxPop24h}%，建議隨身攜帶摺疊傘備用`);
+        } else {
+          parts.push("近期降雨機率低，適合一般戶外行程");
+        }
+
+        return parts.join("；") + "。";
+      }
+
+      function setStatus(text) {
+        document.getElementById("sys-status").textContent = text;
+      }
+
+      async function runPipeline(coords) {
+        const { lat, lon, isFallback, reason } = coords;
+        const grid = buildSamplingGrid(lat, lon);
+        const latsParam = grid.map(p => p.lat).join(",");
+        const lonsParam = grid.map(p => p.lon).join(",");
+
+        document.getElementById("meta-coords").textContent =
+          `座標: ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E ${isFallback ? `[預設測試點: 新北板橋${reason ? " - " + reason : ""}]` : "[GPS 即時定位]"}`;
+
+        setStatus("同步抓取高程、氣象與空氣品質網格...");
+
+        try {
+          const elevUrl = `https://open-meteo.com{latsParam}&longitude=${lonsParam}`;
+          const forecastUrl = `https://open-meteo.com{latsParam}&longitude=${lonsParam}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code&minutely_15=precipitation,precipitation_probability&hourly=temperature_2m,precipitation,precipitation_probability,weather_code&wind_speed_unit=ms&forecast_days=2&timezone=auto`;
+          const aqUrl = `https://open-meteo.com{latsParam}&longitude=${lonsParam}&current=us_aqi,pm10,pm2_5&timezone=auto`;
+
+          const [elevRes, fcRes, aqRes] = await Promise.all([
+            fetch(elevUrl),
+            fetch(forecastUrl),
+            fetch(aqUrl)
+          ]);
+
+          if (!elevRes.ok || !fcRes.ok || !aqRes.ok) {
+            throw new Error("API 回應異常");
+          }
+
+          const elevData = await elevRes.json();
+          const fcDataRaw = await fcRes.json();
+          const aqDataRaw = await aqRes.json();
+
+          const elevations = elevData.elevation || [];
+          const fcList = Array.isArray(fcDataRaw) ? fcDataRaw : [fcDataRaw];
+          const aqList = Array.isArray(aqDataRaw) ? aqDataRaw : [aqDataRaw];
+
+          const nodes = grid.map((pt, idx) => {
+            const fc = fcList[idx] || fcList[0];
+            const aq = aqList[idx] || aqList[0];
+            return {
+              ...pt,
+              elevation: typeof elevations[idx] === "number" ? elevations[idx] : (fc.elevation || 0),
+              current: fc.current,
+              minutely_15: fc.minutely_15,
+              hourly: fc.hourly,
+              aqCurrent: aq.current
+            };
+          });
+
+          const centerNode = nodes[0];
+          const centerElev = centerNode.elevation;
+
+          let minSeaDist = null;
+          let seaBearingDir = "無近海";
+          for (let i = 1; i < nodes.length; i++) {
+            if (nodes[i].elevation <= 1.0) {
+              if (minSeaDist === null || nodes[i].ringKm < minSeaDist) {
+                minSeaDist = nodes[i].ringKm;
+                seaBearingDir = nodes[i].dirName + "方";
+              }
+            }
+          }
+          const coastDistKm = minSeaDist !== null
+            ? (centerElev <= 5 && minSeaDist === 10 ? 3.5 : minSeaDist)
+            : 50;
+          const coastLabel = minSeaDist !== null ? `${Math.round(coastDistKm)} km (${seaBearingDir})` : "> 50 km (內陸)";
+          const marineWeight = minSeaDist !== null ? Math.exp(-coastDistKm / 25) : 0.05;
+
+          let sumU = 0;
+          let sumV = 0;
+          let sumW = 0;
+          nodes.forEach(n => {
+            const w = n.ringKm === 0 ? 4.0 : 1.0 / (n.ringKm / 10);
+            const spd = n.current.wind_speed_10m || 0;
+            const dirRad = ((n.current.wind_direction_10m || 0) * Math.PI) / 180;
+            const u = -spd * Math.sin(dirRad);
+            const v = -spd * Math.cos(dirRad);
+            sumU += u * w;
+            sumV += v * w;
+            sumW += w;
+          });
+          const meanU = sumU / sumW;
+          const meanV = sumV / sumW;
+          const synthWindSpd = Math.hypot(meanU, meanV);
+          const synthWindDeg = (((Math.atan2(-meanU, -meanV) * 180) / Math.PI) + 360) % 360;
+          const synthWindDir16 = degTo16Compass(synthWindDeg);
+
+          const upwindRad = (synthWindDeg * Math.PI) / 180;
+          const upwindUx = Math.sin(upwindRad);
+          const upwindVy = Math.cos(upwindRad);
+
+          let orographicScore = 0;
+          let slopeWeightSum = 0;
+          for (let i = 1; i < nodes.length; i++) {
+            const n = nodes[i];
+            const bRad = (n.bearingDeg * Math.PI) / 180;
+            const dirUx = Math.sin(bRad);
+            const dirVy = Math.cos(bRad);
+            const elevDiff = n.elevation - centerElev;
+            const slope = elevDiff / n.ringKm;
+            const alignment = upwindUx * dirUx + upwindVy * dirVy;
+            const w = 1.0 / n.ringKm;
+            orographicScore += (-slope * alignment) * w;
+            slopeWeightSum += w;
+          }
+          const orographicIndex = orographicScore / slopeWeightSum;
+
+          let terrainRegime = "平原/盆地";
+          let oroTempDelta = 0;
+          let oroRhDelta = 0;
+          if (orographicIndex > 2.2) {
+            terrainRegime = "迎風面 (地形抬升)";
+            oroTempDelta = -Math.min(1.2, (orographicIndex - 2.2) * 0.08) * Math.min(1.5, synthWindSpd / 3);
+            oroRhDelta = Math.min(8, (orographicIndex - 2.2) * 0.6);
+          } else if (orographicIndex < -2.2) {
+            terrainRegime = "背風面 (下沉增溫)";
+            oroTempDelta = Math.min(1.8, Math.abs(orographicIndex + 2.2) * 0.11) * Math.min(1.5, synthWindSpd / 3);
+            oroRhDelta = -Math.min(10, Math.abs(orographicIndex + 2.2) * 0.8);
+          }
+
+          let weightedBaseTemp = 0;
+          let weightedBaseRh = 0;
+          let weightedBaseMslp = 0;
+          let baseWeightTotal = 0;
+          let rawTempSum = 0;
+
+          nodes.forEach(n => {
+            rawTempSum += n.current.temperature_2m;
+            const lapseCorrectedTemp = n.current.temperature_2m + ((n.elevation - centerElev) / 100) * 0.65;
+            const nIsCoastal = n.elevation <= 15;
+            const coastalSimilarity = (centerElev <= 30 && nIsCoastal) ? (1 + 0.35 * marineWeight) : 1.0;
+            const distW = n.ringKm === 0 ? 5.0 : (1.0 / (n.ringKm / 10)) * coastalSimilarity;
+
+            weightedBaseTemp += lapseCorrectedTemp * distW;
+            weightedBaseRh += n.current.relative_humidity_2m * distW;
+            weightedBaseMslp += n.current.pressure_msl * distW;
+            baseWeightTotal += distW;
+          });
+
+          const rawGridMeanTemp = rawTempSum / nodes.length;
+          const finalTemp = (weightedBaseTemp / baseWeightTotal) + oroTempDelta;
+          const finalRhInt = Math.max(10, Math.min(100, Math.round((weightedBaseRh / baseWeightTotal) + oroRhDelta)));
+          const finalMslpInt = Math.round(weightedBaseMslp / baseWeightTotal);
+          const apparentTempInt = Math.round(calculateApparentTemp(finalTemp, finalRhInt, synthWindSpd));
+          const windSpdInt = Math.round(synthWindSpd);
+
+          const nowLocal = new Date();
+          const todayStr = centerNode.current.time.slice(0, 10);
+          const currentHourIdx = centerNode.hourly.time.findIndex(t => t >= centerNode.current.time.slice(0, 13));
+          const safeCurrHourIdx = currentHourIdx >= 0 ? currentHourIdx : nowLocal.getHours();
+
+          let dailyAccumMm = 0;
+          for (let h = 0; h <= safeCurrHourIdx && h < centerNode.hourly.time.length; h++) {
+            if (centerNode.hourly.time[h].startsWith(todayStr)) {
+              const p = centerNode.hourly.precipitation[h] || 0;
+              if (h === safeCurrHourIdx) {
+                const fracHour = nowLocal.getMinutes() / 60;
+                dailyAccumMm += Math.max(p * fracHour, centerNode.current.precipitation || 0);
+              } else {
+                dailyAccumMm += p;
+              }
+            }
+          }
+
+          const m15 = centerNode.minutely_15;
+          let m15StartIdx = 0;
+          if (m15 && Array.isArray(m15.time)) {
+            let bestDiff = Infinity;
+            m15.time.forEach((tStr, idx) => {
+              const diff = Math.abs(new Date(tStr).getTime() - nowLocal.getTime());
+              if (diff < bestDiff) {
+                bestDiff = diff;
+                m15StartIdx = idx;
+              }
+            });
+          }
+
+          const nearNodes = nodes.filter(n => n.ringKm <= 10);
+          const rates15m = [];
+          for (let k = 0; k < 8; k++) {
+            const idx = Math.min(m15.time.length - 1, m15StartIdx + k);
+            let p15Sum = 0;
+            let wSum = 0;
+            nearNodes.forEach(n => {
+              const w = n.ringKm === 0 ? 3.0 : 1.0;
+              const val = (n.minutely_15 && n.minutely_15.precipitation) ? (n.minutely_15.precipitation[idx] || 0) : 0;
+              p15Sum += val * w;
+              wSum += w;
+            });
+            rates15m.push((p15Sum / wSum) * 4);
+          }
+
+          const next60MinRainMmH = (rates15m[0] + rates15m[1] + rates15m[2] + rates15m[3]) / 4;
+
+          function getInterpolatedRateAtMinute(targetMin) {
+            const pos = targetMin / 15;
+            const i0 = Math.min(rates15m.length - 1, Math.floor(pos));
+            const i1 = Math.min(rates15m.length - 1, i0 + 1);
+            const frac = pos - i0;
+            return rates15m[i0] * (1 - frac) + rates15m[i1] * frac;
+          }
+
+          const baseStart = new Date(nowLocal.getTime());
+          baseStart.setSeconds(0, 0);
+
+          const slots90m = [];
+          for (let s = 0; s < 9; s++) {
+            const tStart = new Date(baseStart.getTime() + s * 10 * 60000);
+            const tEnd = new Date(baseStart.getTime() + (s + 1) * 10 * 60000);
+            const midMinute = s * 10 + 5;
+            const interpRate = getInterpolatedRateAtMinute(midMinute);
+            slots90m.push({
+              rangeLabel: `${formatHHMM24(tStart)}-${formatHHMM24(tEnd)}`,
+              rateMmHr: interpRate,
+              intensityText: classifyRainIntensity(interpRate)
+            });
+          }
+
+          const currentRateMmHr = Math.max((centerNode.current.precipitation || 0) * 4, rates15m[0]);
+          const currentIntensityText = classifyRainIntensity(currentRateMmHr);
+          const currentPopInt = Math.round(
+            (m15 && m15.precipitation_probability && m15.precipitation_probability[m15StartIdx] != null)
+              ? m15.precipitation_probability[m15StartIdx]
+              : (centerNode.hourly.precipitation_probability[safeCurrHourIdx] || 0)
+          );
+
+          const rainTrend90m = determine90MinRainTrend(
+            currentRateMmHr,
+            slots90m.map(x => x.rateMmHr)
+          );
+
+          const tempCorrectionDelta = finalTemp - centerNode.current.temperature_2m;
+          const hourly24Items = [];
+          let maxPop24h = 0;
+
+          for (let offset = 1; offset <= 24; offset++) {
+            const hIdx = safeCurrHourIdx + offset;
+            if (hIdx >= centerNode.hourly.time.length) break;
+
+            const timeStr = centerNode.hourly.time[hIdx];
+            const hour24 = parseInt(timeStr.slice(11, 13), 10);
+            const twTimeLabel = formatTaiwan12Hour(hour24);
+
+            const rawHTemp = centerNode.hourly.temperature_2m[hIdx];
+            const estTempInt = Math.round(rawHTemp + tempCorrectionDelta);
+            const wCode = centerNode.hourly.weather_code[hIdx];
+            const weatherText = wmoCodeToText(wCode);
+            const popInt = Math.round(centerNode.hourly.precipitation_probability[hIdx] || 0);
+
+            if (popInt > maxPop24h) maxPop24h = popInt;
+
+            hourly24Items.push(`${twTimeLabel}，${estTempInt}°，${weatherText}，降雨機率${popInt}%`);
+          }
+
+          let aqiSum = 0;
+          let pm25Sum = 0;
+          let pm10Sum = 0;
+          let aqWSum = 0;
+
+          nodes.forEach(n => {
+            if (!n.aqCurrent) return;
+            let w = n.ringKm === 0 ? 3.5 : 1.0 / (n.ringKm / 10);
+            if (n.ringKm > 0) {
+              const bRad = (n.bearingDeg * Math.PI) / 180;
+              const alignment = upwindUx * Math.sin(bRad) + upwindVy * Math.cos(bRad);
+              const upwindBoost = 1 + Math.max(0, alignment) * Math.min(1.5, synthWindSpd / 4);
+              w *= upwindBoost;
+            }
+            aqiSum += (n.aqCurrent.us_aqi || 0) * w;
+            pm25Sum += (n.aqCurrent.pm2_5 || 0) * w;
+            pm10Sum += (n.aqCurrent.pm10 || 0) * w;
+            aqWSum += w;
+          });
+
+          const finalAqiInt = Math.round(aqiSum / aqWSum);
+          const finalPm25Int = Math.round(pm25Sum / aqWSum);
+          const finalPm10Int = Math.round(pm10Sum / aqWSum);
+          const aqiMeta = classifyAQI(finalAqiInt);
+
+          const hasRainSoon = currentRateMmHr >= 0.1 || slots90m.some(s => s.rateMmHr >= 0.1) || currentPopInt >= 50;
+          const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h);
+
+          document.getElementById("val-clothing-advice").textContent = clothingAdvice;
+
+          document.getElementById("val-temp").textContent = finalTemp.toFixed(1);
+          document.getElementById("temp-terrain-tag").textContent =
+            `地形修正 ${tempCorrectionDelta >= 0 ? "+" : ""}${tempCorrectionDelta.toFixed(1)}°C`;
+          document.getElementById("val-apparent").textContent = apparentTempInt;
+
+          document.getElementById("val-wind-deg").textContent = `${Math.round(synthWindDeg)}°`;
+          document.getElementById("val-wind-dir").textContent = synthWindDir16;
+          document.getElementById("val-wind-spd").textContent = windSpdInt;
+          document.getElementById("val-terrain-regime").textContent = terrainRegime;
+
+          document.getElementById("val-rh").textContent = finalRhInt;
+          document.getElementById("val-mslp").textContent = finalMslpInt;
+
+          document.getElementById("val-aqi").textContent = finalAqiInt;
+          const aqiBadge = document.getElementById("val-aqi-cat");
+          aqiBadge.textContent = aqiMeta.label;
+          aqiBadge.className = `tag ${aqiMeta.cls}`;
+          document.getElementById("val-pm25").textContent = finalPm25Int;
+          document.getElementById("val-pm10").textContent = finalPm10Int;
+
+          document.getElementById("val-rain-trend").textContent = rainTrend90m;
+          document.getElementById("val-pop").textContent = currentPopInt;
+          document.getElementById("val-rain-intensity").textContent = currentIntensityText;
+          document.getElementById("val-daily-rain").textContent = dailyAccumMm.toFixed(1);
+          document.getElementById("val-next-60m-rain").textContent = next60MinRainMmH.toFixed(1);
+
+          document.getElementById("tbody-nowcast-90m").innerHTML = slots90m.map(s => `
+            <tr>
+              <td>${s.rangeLabel}</td>
+              <td><span class="tag ${s.intensityText !== "無" ? "c-info" : ""}">${s.intensityText}</span></td>
+            </tr>
+          `).join("");
+
+          document.getElementById("list-hourly-24h").innerHTML = hourly24Items
+            .map(line => `<li>${line}</li>`)
+            .join("");
+
+          const allElevs = nodes.map(n => n.elevation);
+          const minElev = Math.min(...allElevs);
+          const maxElev = Math.max(...allElevs);
+
+          document.getElementById("val-elev").textContent = `${Math.round(centerElev)} m`;
+          document.getElementById("val-coast").textContent = coastLabel;
+          document.getElementById("val-elev-range").textContent = `${Math.round(minElev)} ~ ${Math.round(maxElev)} m`;
+          document.getElementById("val-orographic").textContent = `${orographicIndex >= 0 ? "+" : ""}${Math.round(orographicIndex)} m/km`;
+          document.getElementById("val-marine-weight").textContent = `${Math.round(marineWeight * 100)}%`;
+          document.getElementById("val-raw-temp").textContent = `${Math.round(rawGridMeanTemp)} °C`;
+
+          const ringSummaryGroups = [
+            { label: "中心點 (0 km)", list: nodes.filter(n => n.ringKm === 0) },
+            { label: "內環 (10 km)", list: nodes.filter(n => n.ringKm === 10) },
+            { label: "中環 (25 km)", list: nodes.filter(n => n.ringKm === 25) },
+            { label: "外環 (50 km)", list: nodes.filter(n => n.ringKm === 50) }
+          ];
+
+          document.getElementById("tbody-rings").innerHTML = ringSummaryGroups.map(g => {
+            const avgE = Math.round(g.list.reduce((a, b) => a + b.elevation, 0) / g.list.length);
+            const avgT = Math.round(g.list.reduce((a, b) => a + b.current.temperature_2m, 0) / g.list.length);
+            const avgW = Math.round(g.list.reduce((a, b) => a + b.current.wind_speed_10m, 0) / g.list.length);
+            return `
+              <tr>
+                <td>${g.label}</td>
+                <td>${avgE} m</td>
+                <td>${avgT} °C</td>
+                <td>${avgW} m/s</td>
+              </tr>
+            `;
+          }).join("");
+
+          const nowStr = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+          document.getElementById("diag-time").textContent = `最後更新: ${nowStr}`;
+          setStatus("即時資料同步完成");
+        } catch (err) {
+          console.error(err);
+          setStatus("資料連線異常，請重試");
+        }
+      }
+
+      function initAutoGeolocation() {
+        setStatus("請求 GPS 定位中...");
+        if (!("geolocation" in navigator)) {
+          runPipeline({ ...FALLBACK_COORDS, reason: "瀏覽器不支援定位" });
+          return;
+        }
+
+        if (window.location.protocol === "file:") {
+          runPipeline({ ...FALLBACK_COORDS, reason: "本機檔案模式需透過 HTTPS 啟用 GPS" });
+          return;
+        }
+
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            runPipeline({
+              lat: pos.coords.latitude,
+              lon: pos.coords.longitude,
+              isFallback: false
+            });
+          },
+          () => {
+            runPipeline({ ...FALLBACK_COORDS, reason: "未授權定位" });
+          },
+          {
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 60000
+          }
+        );
+      }
+
+      document.getElementById("btn-refresh").addEventListener("click", initAutoGeolocation);
+      window.addEventListener("DOMContentLoaded", initAutoGeolocation);
+    })();
+  </script>
+</body>
+</html>
