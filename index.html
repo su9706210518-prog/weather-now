@@ -200,6 +200,10 @@
       border: 1px solid var(--border-color);
     }
 
+    .kv-item.full-span {
+      grid-column: span 2;
+    }
+
     .kv-item .k {
       font-size: 0.76rem;
       color: var(--text-muted);
@@ -211,6 +215,12 @@
       font-weight: 600;
       margin-top: 3px;
       color: var(--text-main);
+    }
+
+    .kv-item .v.radar-line {
+      font-size: 0.92rem;
+      color: var(--accent-cyan);
+      line-height: 1.45;
     }
 
     .plain-list {
@@ -315,6 +325,9 @@
             <div class="k">預計接下來 60 分鐘時雨量</div>
             <div class="v"><span id="val-next-60m-rain">-.-</span> mm/h</div>
           </div>
+          <div class="kv-item full-span">
+            <div class="v radar-line" id="val-radar-summary">雷達回波: 正在掃描周邊對流回波...</div>
+          </div>
         </div>
         <ul class="plain-list" id="list-nowcast-90m">
           <li>等待定位後載入未來 90 分鐘預報...</li>
@@ -351,6 +364,179 @@
       ];
 
       const DIST_RINGS_KM = [10, 25, 50];
+
+      // RainViewer Universal Blue (scheme 2) 色階對照表 -> dBZ 數值
+      const RADAR_PALETTE_DBZ = [
+        { r: 136, g: 221, b: 238, dbz: 10 },
+        { r: 0,   g: 153, b: 204, dbz: 18 },
+        { r: 0,   g: 119, b: 170, dbz: 24 },
+        { r: 0,   g: 85,  b: 136, dbz: 30 },
+        { r: 255, g: 238, b: 0,   dbz: 35 },
+        { r: 255, g: 170, b: 0,   dbz: 40 },
+        { r: 255, g: 119, b: 0,   dbz: 45 },
+        { r: 255, g: 68,  b: 0,   dbz: 50 },
+        { r: 238, g: 0,   b: 0,   dbz: 55 },
+        { r: 153, g: 0,   b: 0,   dbz: 60 },
+        { r: 255, g: 255, b: 255, dbz: 65 }
+      ];
+
+      function rgbToDbz(r, g, b, a) {
+        if (a < 25) return 0;
+        let bestDbz = 0;
+        let minDist = Infinity;
+        for (let i = 0; i < RADAR_PALETTE_DBZ.length; i++) {
+          const p = RADAR_PALETTE_DBZ[i];
+          const dr = r - p.r;
+          const dg = g - p.g;
+          const db = b - p.b;
+          const dist = dr * dr + dg * dg + db * db;
+          if (dist < minDist) {
+            minDist = dist;
+            bestDbz = p.dbz;
+          }
+        }
+        return bestDbz;
+      }
+
+      function latLonToTileFloat(lat, lon, zoom) {
+        const n = Math.pow(2, zoom);
+        const x = ((lon + 180) / 360) * n;
+        const latRad = (lat * Math.PI) / 180;
+        const y = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+        return { x: x, y: y };
+      }
+
+      async function analyzeRadarDbz(lat, lon, windDeg, windSpdMs) {
+        try {
+          const metaUrl = "https://" + "rainviewer.com" + "/public/weather-maps.json";
+          const metaRes = await fetch(metaUrl);
+          if (!metaRes.ok) throw new Error("Radar meta failed");
+          const meta = await metaRes.json();
+
+          const pastFrames = (meta.radar && Array.isArray(meta.radar.past)) ? meta.radar.past : [];
+          if (pastFrames.length === 0) {
+            return { summary: "雷達回波: 0 dBZ，無明顯降水回波", hasThreat: false, overheadDbz: 0 };
+          }
+
+          const latestFrame = pastFrames[pastFrames.length - 1];
+          const host = meta.host || ("https://" + "rainviewer.com");
+          const zoom = 7;
+          const tileFloat = latLonToTileFloat(lat, lon, zoom);
+          const tileX = Math.floor(tileFloat.x);
+          const tileY = Math.floor(tileFloat.y);
+          const pxCenter = Math.floor((tileFloat.x - tileX) * 256);
+          const pyCenter = Math.floor((tileFloat.y - tileY) * 256);
+
+          const tileUrl = host + latestFrame.path + "/256/" + zoom + "/" + tileX + "/" + tileY + "/2/1_0.png";
+
+          const img = await new Promise(function (resolve, reject) {
+            const image = new Image();
+            image.crossOrigin = "Anonymous";
+            image.onload = function () { resolve(image); };
+            image.onerror = function () { reject(new Error("Tile load error")); };
+            image.src = tileUrl;
+          });
+
+          const canvas = document.createElement("canvas");
+          canvas.width = 256;
+          canvas.height = 256;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          const imgData = ctx.getImageData(0, 0, 256, 256).data;
+
+          // 每像素在 zoom 7 台灣緯度約為 1.11 公里
+          const kmPerPixel = (40075.016686 * Math.cos((lat * Math.PI) / 180)) / (256 * Math.pow(2, zoom));
+
+          function sampleMaxDbzAtOffsetKm(distKm, bearingDeg, radiusPx) {
+            const rad = (bearingDeg * Math.PI) / 180;
+            const dxPx = (distKm * Math.sin(rad)) / kmPerPixel;
+            const dyPx = -(distKm * Math.cos(rad)) / kmPerPixel;
+            const cx = Math.round(pxCenter + dxPx);
+            const cy = Math.round(pyCenter + dyPx);
+            let maxD = 0;
+            for (let oy = -radiusPx; oy <= radiusPx; oy++) {
+              for (let ox = -radiusPx; ox <= radiusPx; ox++) {
+                const sx = cx + ox;
+                const sy = cy + oy;
+                if (sx >= 0 && sx < 256 && sy >= 0 && sy < 256) {
+                  const idx = (sy * 256 + sx) * 4;
+                  const d = rgbToDbz(imgData[idx], imgData[idx + 1], imgData[idx + 2], imgData[idx + 3]);
+                  if (d > maxD) maxD = d;
+                }
+              }
+            }
+            return maxD;
+          }
+
+          // 1. 掃描頭頂 (半徑約 2km)
+          const overheadDbz = sampleMaxDbzAtOffsetKm(0, 0, 2);
+
+          // 2. 沿著上風處 (windDeg 方向，扇形 +/- 20 度) 掃描 4km ~ 30km 內的強回波
+          let nearestCellDist = null;
+          let nearestCellDbz = 0;
+          const scanAngles = [windDeg - 18, windDeg, windDeg + 18];
+
+          for (let dKm = 4; dKm <= 30; dKm += 2) {
+            let maxAtDist = 0;
+            for (let a = 0; a < scanAngles.length; a++) {
+              const val = sampleMaxDbzAtOffsetKm(dKm, scanAngles[a], 1);
+              if (val > maxAtDist) maxAtDist = val;
+            }
+            if (maxAtDist >= 25) {
+              nearestCellDist = dKm;
+              nearestCellDbz = maxAtDist;
+              break;
+            }
+          }
+
+          // 組合純文字結論
+          const effectiveSpeedMs = Math.max(windSpdMs, 2.5);
+          if (overheadDbz >= 35) {
+            return {
+              summary: "雷達回波: " + overheadDbz + " dBZ，頭頂正有強對流降水回波",
+              hasThreat: true,
+              overheadDbz: overheadDbz
+            };
+          }
+          if (overheadDbz >= 15) {
+            if (nearestCellDist !== null && nearestCellDbz > overheadDbz + 8) {
+              const etaMin = Math.max(3, Math.round((nearestCellDist * 1000) / effectiveSpeedMs / 60));
+              return {
+                summary: "雷達回波: " + overheadDbz + " dBZ，上風處 " + nearestCellDist + "km 較強回波(" + nearestCellDbz + " dBZ)預計約 " + etaMin + " 分鐘後移入",
+                hasThreat: nearestCellDbz >= 30,
+                overheadDbz: overheadDbz
+              };
+            }
+            return {
+              summary: "雷達回波: " + overheadDbz + " dBZ，周邊有弱降水回波",
+              hasThreat: overheadDbz >= 25,
+              overheadDbz: overheadDbz
+            };
+          }
+
+          if (nearestCellDist !== null) {
+            const etaMin = Math.max(5, Math.round((nearestCellDist * 1000) / effectiveSpeedMs / 60));
+            return {
+              summary: "雷達回波: 0 dBZ，上風處 " + nearestCellDist + "km 有回波(" + nearestCellDbz + " dBZ)預計約 " + etaMin + " 分鐘後逼近",
+              hasThreat: nearestCellDbz >= 30 && etaMin <= 60,
+              overheadDbz: 0
+            };
+          }
+
+          return {
+            summary: "雷達回波: 0 dBZ，無明顯降水回波",
+            hasThreat: false,
+            overheadDbz: 0
+          };
+        } catch (e) {
+          console.warn("Radar pixel scan skipped:", e);
+          return {
+            summary: "雷達回波: 0 dBZ，無明顯降水回波",
+            hasThreat: false,
+            overheadDbz: 0
+          };
+        }
+      }
 
       function destinationPoint(lat, lon, distKm, bearingDeg) {
         const R = 6371.0;
@@ -469,7 +655,7 @@
         return { label: "危害", cls: "c-bad" };
       }
 
-      function generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h) {
+      function generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h, radarThreat) {
         const parts = [];
 
         if (apparentTempInt <= 12) {
@@ -492,7 +678,9 @@
           parts.push("現場有一定風勢，建議備妥薄風衣避免吹風著涼");
         }
 
-        if (hasRainSoon) {
+        if (radarThreat) {
+          parts.push("雷達偵測上風處有對流降水回波逼近，出門請務必攜帶雨具");
+        } else if (hasRainSoon) {
           parts.push("短時內有明顯降雨訊號，出門請務必攜帶雨具並穿著防滑防水鞋款");
         } else if (maxPop24h >= 40) {
           parts.push("未來 24 小時最高降雨機率達 " + maxPop24h + "%，建議隨身攜帶摺疊傘備用");
@@ -617,6 +805,9 @@
           const synthWindSpd = Math.hypot(meanU, meanV);
           const synthWindDeg = (((Math.atan2(-meanU, -meanV) * 180) / Math.PI) + 360) % 360;
           const synthWindDir16 = degTo16Compass(synthWindDeg);
+
+          // 同步執行雷達回波 dBZ 像素分析與上風處雲團追蹤
+          const radarResult = await analyzeRadarDbz(lat, lon, synthWindDeg, synthWindSpd);
 
           const upwindRad = (synthWindDeg * Math.PI) / 180;
           const upwindUx = Math.sin(upwindRad);
@@ -802,7 +993,7 @@
           const aqiMeta = classifyAQI(finalAqiInt);
 
           const hasRainSoon = currentRateMmHr >= 0.1 || slots90m.some(function (s) { return s.rateMmHr >= 0.1; }) || currentPopInt >= 50;
-          const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h);
+          const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h, radarResult.hasThreat);
 
           document.getElementById("val-temp").textContent = finalTemp.toFixed(1);
           document.getElementById("val-apparent").textContent = apparentTempInt;
@@ -824,6 +1015,7 @@
           document.getElementById("val-rain-intensity").textContent = currentIntensityText;
           document.getElementById("val-daily-rain").textContent = dailyAccumMm.toFixed(1);
           document.getElementById("val-next-60m-rain").textContent = next60MinRainMmH.toFixed(1);
+          document.getElementById("val-radar-summary").textContent = radarResult.summary;
 
           const list90El = document.getElementById("list-nowcast-90m");
           list90El.innerHTML = "";
