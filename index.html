@@ -94,7 +94,7 @@
       border-left: 3px solid var(--accent-cyan);
       border-radius: 6px;
       padding: 13px 16px;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
       font-size: 0.94rem;
     }
 
@@ -104,6 +104,13 @@
       letter-spacing: 0.05em;
       color: var(--accent-cyan);
       margin-bottom: 4px;
+    }
+
+    .grid-main {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 14px;
     }
 
     .aqi-banner {
@@ -119,13 +126,6 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-    }
-
-    .grid-main {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 14px;
-      margin-bottom: 14px;
     }
 
     .grid-two {
@@ -182,34 +182,33 @@
       font-family: var(--font-mono);
     }
 
+    /* 雙行對齊列表（氣溫/體感、相對濕度/氣壓共用） */
     .dual-line-metric {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
       font-family: var(--font-mono);
-      font-size: 1.08rem;
       color: var(--text-main);
     }
 
-    .dual-line-metric .row {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      padding: 4px 0;
-      border-bottom: 1px dashed rgba(38, 50, 71, 0.8);
+    .dual-line-metric .line-row {
+      display: block;
+      font-size: 1.05rem;
+      line-height: 1.4;
     }
 
-    .dual-line-metric .row:last-child {
-      border-bottom: none;
+    .dual-line-metric .line-row + .line-row {
+      padding-top: 8px;
+      border-top: 1px dashed rgba(38, 50, 71, 0.85);
     }
 
     .dual-line-metric .k {
       color: var(--text-muted);
-      font-size: 0.9rem;
+      font-size: 0.92rem;
     }
 
     .dual-line-metric strong {
-      font-size: 1.25rem;
+      font-size: 1.35rem;
       font-weight: 700;
       color: var(--text-main);
     }
@@ -316,32 +315,37 @@
       <div id="val-clothing-advice">等待定位完成後生成建議...</div>
     </section>
 
-    <section class="aqi-banner">
-      <span>空氣品質：</span>
-      <span id="val-aqi-cat" class="tag">--</span>
-      <span>，<strong id="val-aqi">--</strong> AQI（PM2.5: <strong id="val-pm25">--</strong> / PM10: <strong id="val-pm10">--</strong> μg/m³）</span>
-    </section>
-
+    <!-- 三大核心指標卡片 -->
     <section class="grid-main">
+      <!-- 氣溫整合兩行 -->
       <div class="card">
-        <div class="card-label"><span>氣溫</span></div>
-        <div class="card-value"><span id="val-temp">--.-</span><span class="card-unit">°C</span></div>
-        <div class="card-sub">體感溫度: <strong id="val-apparent">--</strong> °C</div>
+        <div class="dual-line-metric">
+          <div class="line-row"><span class="k">氣溫: </span><strong id="val-temp">--.-</strong> °C</div>
+          <div class="line-row"><span class="k">體感溫度: </span><strong id="val-apparent">--</strong> °C</div>
+        </div>
       </div>
 
+      <!-- 風向與風速維持原狀 -->
       <div class="card">
         <div class="card-label"><span>風向與風速</span></div>
         <div class="card-value"><span id="val-wind-dir">--</span> <span id="val-wind-spd">--</span><span class="card-unit">m/s</span></div>
         <div class="card-sub">風向角度: <strong id="val-wind-deg">---°</strong></div>
       </div>
 
+      <!-- 相對濕度與海平面氣壓強制兩獨立行，無多餘標題 -->
       <div class="card">
-        <div class="card-label"><span>相對濕度與氣壓</span></div>
         <div class="dual-line-metric">
-          <div class="row"><span class="k">相對濕度:</span><span><strong id="val-rh">--</strong>%</span></div>
-          <div class="row"><span class="k">海平面氣壓:</span><span><strong id="val-mslp">----</strong> hPa</span></div>
+          <div class="line-row"><span class="k">相對濕度: </span><strong id="val-rh">--</strong>%</div>
+          <div class="line-row"><span class="k">海平面氣壓: </span><strong id="val-mslp">----</strong> hPa</div>
         </div>
       </div>
+    </section>
+
+    <!-- 空氣品質放回下方原本區塊位置 -->
+    <section class="aqi-banner">
+      <span>空氣品質: </span>
+      <span id="val-aqi-cat" class="tag">--</span>
+      <span>，<strong id="val-aqi">--</strong> AQI（PM2.5: <strong id="val-pm25">--</strong> / PM10: <strong id="val-pm10">--</strong> μg/m³）</span>
     </section>
 
     <section class="grid-two">
@@ -848,13 +852,6 @@
 
           document.getElementById("val-clothing-advice").textContent = clothingAdvice;
 
-          const aqiBadge = document.getElementById("val-aqi-cat");
-          aqiBadge.textContent = aqiMeta.label;
-          aqiBadge.className = `tag ${aqiMeta.cls}`;
-          document.getElementById("val-aqi").textContent = finalAqiInt;
-          document.getElementById("val-pm25").textContent = finalPm25Int;
-          document.getElementById("val-pm10").textContent = finalPm10Int;
-
           document.getElementById("val-temp").textContent = finalTemp.toFixed(1);
           document.getElementById("val-apparent").textContent = apparentTempInt;
 
@@ -864,6 +861,13 @@
 
           document.getElementById("val-rh").textContent = finalRhInt;
           document.getElementById("val-mslp").textContent = finalMslpInt;
+
+          const aqiBadge = document.getElementById("val-aqi-cat");
+          aqiBadge.textContent = aqiMeta.label;
+          aqiBadge.className = `tag ${aqiMeta.cls}`;
+          document.getElementById("val-aqi").textContent = finalAqiInt;
+          document.getElementById("val-pm25").textContent = finalPm25Int;
+          document.getElementById("val-pm10").textContent = finalPm10Int;
 
           document.getElementById("val-pop").textContent = currentPopInt;
           document.getElementById("val-rain-intensity").textContent = currentIntensityText;
