@@ -272,14 +272,14 @@
     <header>
       <div class="title-group">
         <h1>天氣及時預報</h1>
-        <div class="meta-bar" id="meta-status">正在取得定位與最新氣象...</div>
+        <div class="meta-bar" id="meta-status">正在取得 GPS 定位與氣象數據...</div>
       </div>
       <button class="btn-refresh" id="btn-refresh" type="button">重新整理定位</button>
     </header>
 
     <section class="advice-banner">
       <div class="label">穿衣與出門建議</div>
-      <div id="val-clothing-advice">正在生成建議...</div>
+      <div id="val-clothing-advice">等待定位完成後生成建議...</div>
     </section>
 
     <section class="grid-main">
@@ -314,7 +314,7 @@
         <div class="kv-list">
           <div class="kv-item" style="grid-column: span 2;">
             <div class="k">未來 90 分鐘降雨趨勢</div>
-            <div class="v highlight-trend" id="val-rain-trend">計算中...</div>
+            <div class="v highlight-trend" id="val-rain-trend">--</div>
           </div>
           <div class="kv-item">
             <div class="k">當前降雨機率</div>
@@ -334,14 +334,14 @@
           </div>
         </div>
         <ul class="plain-list" id="list-nowcast-90m">
-          <li>正在載入未來 90 分鐘預報...</li>
+          <li>等待定位後載入未來 90 分鐘預報...</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="section-title"><span>未來 24 小時逐時預報</span></div>
         <ul class="plain-list" id="list-hourly-24h">
-          <li>正在載入未來 24 小時預報...</li>
+          <li>等待定位後載入未來 24 小時預報...</li>
         </ul>
       </div>
     </section>
@@ -349,12 +349,6 @@
 
   <script>
     (function () {
-      const FALLBACK_COORDS = {
-        lat: 25.0120,
-        lon: 121.4657,
-        isFallback: true
-      };
-
       const COMPASS_16 = [
         "北", "北北東", "東北", "東北東",
         "東", "東南東", "東南", "南南東",
@@ -592,8 +586,7 @@
         return u.toString();
       }
 
-      async function runPipeline(coords) {
-        const { lat, lon, isFallback } = coords;
+      async function runPipeline(lat, lon) {
         const grid = buildSamplingGrid(lat, lon);
         const latsParam = grid.map(p => p.lat).join(",");
         const lonsParam = grid.map(p => p.lon).join(",");
@@ -923,8 +916,7 @@
             .join("");
 
           const nowStr = new Date().toLocaleTimeString("zh-TW", { hour12: false });
-          const locPrefix = isFallback ? "預設位置 · " : "";
-          setMeta(`${locPrefix}${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E · 海拔 ${Math.round(centerElev)}m · 更新於 ${nowStr}`);
+          setMeta(`${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E · 海拔 ${Math.round(centerElev)}m · 更新於 ${nowStr}`);
         } catch (err) {
           console.error(err);
           setMeta("資料連線異常，請點擊重新整理");
@@ -933,21 +925,26 @@
 
       function initAutoGeolocation() {
         setMeta("正在取得 GPS 定位...");
-        if (!("geolocation" in navigator) || window.location.protocol === "file:") {
-          runPipeline(FALLBACK_COORDS);
+        if (!("geolocation" in navigator)) {
+          setMeta("此裝置不支援 GPS 定位");
+          return;
+        }
+
+        if (window.location.protocol === "file:") {
+          setMeta("本機檔案模式無法啟用 GPS，請透過網址開啟");
           return;
         }
 
         navigator.geolocation.getCurrentPosition(
           (pos) => {
-            runPipeline({
-              lat: pos.coords.latitude,
-              lon: pos.coords.longitude,
-              isFallback: false
-            });
+            runPipeline(pos.coords.latitude, pos.coords.longitude);
           },
-          () => {
-            runPipeline(FALLBACK_COORDS);
+          (err) => {
+            if (err && err.code === 1) {
+              setMeta("未授權位置存取，請開啟定位權限後點擊「重新整理定位」");
+            } else {
+              setMeta("無法取得 GPS 訊號，請點擊「重新整理定位」重試");
+            }
           },
           {
             enableHighAccuracy: true,
