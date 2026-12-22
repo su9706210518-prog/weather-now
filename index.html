@@ -363,18 +363,24 @@
         { ringKm: 28, dirName: "西北", bearingDeg: 315 }
       ];
 
+      // RainViewer colour scheme 2 (Universal Blue), sampled from its official RGBA table.
+      // Do not use the legacy Original palette here: it no longer matches scheme 2.
       const RADAR_PALETTE_DBZ = [
-        { r: 136, g: 221, b: 238, dbz: 10 },
-        { r: 0,   g: 153, b: 204, dbz: 18 },
-        { r: 0,   g: 119, b: 170, dbz: 24 },
-        { r: 0,   g: 85,  b: 136, dbz: 30 },
-        { r: 255, g: 238, b: 0,   dbz: 35 },
-        { r: 255, g: 170, b: 0,   dbz: 40 },
-        { r: 255, g: 119, b: 0,   dbz: 45 },
-        { r: 255, g: 68,  b: 0,   dbz: 50 },
-        { r: 238, g: 0,   b: 0,   dbz: 55 },
-        { r: 153, g: 0,   b: 0,   dbz: 60 },
-        { r: 255, g: 255, b: 255, dbz: 65 }
+        { r: 0,   g: 90,  b: 0,   dbz: 0 },
+        { r: 0,   g: 126, b: 0,   dbz: 5 },
+        { r: 8,   g: 127, b: 219, dbz: 10 },
+        { r: 28,  g: 71,  b: 232, dbz: 15 },
+        { r: 110, g: 13,  b: 198, dbz: 20 },
+        { r: 200, g: 15,  b: 134, dbz: 25 },
+        { r: 192, g: 100, b: 135, dbz: 30 },
+        { r: 210, g: 136, b: 59,  dbz: 35 },
+        { r: 250, g: 196, b: 49,  dbz: 40 },
+        { r: 254, g: 251, b: 2,   dbz: 45 },
+        { r: 254, g: 154, b: 88,  dbz: 50 },
+        { r: 254, g: 95,  b: 5,   dbz: 55 },
+        { r: 253, g: 52,  b: 28,  dbz: 60 },
+        { r: 190, g: 190, b: 190, dbz: 65 },
+        { r: 211, g: 211, b: 211, dbz: 70 }
       ];
 
       function rgbToDbz(r, g, b, a) {
@@ -569,7 +575,7 @@
 
       async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindSpdMs) {
         try {
-          const metaRes = await fetch("https://rainviewer.com/public/weather-maps.json", { cache: "no-store" });
+          const metaRes = await fetch("https://api.rainviewer.com/public/weather-maps.json", { cache: "no-store" });
           if (!metaRes.ok) throw new Error("Radar metadata unavailable");
           const meta = await metaRes.json();
           const pastFrames = (meta.radar && Array.isArray(meta.radar.past)) ? meta.radar.past : [];
@@ -836,7 +842,7 @@
         }
 
         if (radarThreat) {
-          parts.push("雙影格雷達偵測對流降水回波正朝此處逼近，出門請務必攜帶雨具");
+          parts.push("雷達回波追蹤顯示降水系統正朝此處移動，出門請務必攜帶雨具");
         } else if (hasRainSoon) {
           parts.push("短時內有明顯降雨訊號，出門請務必攜帶雨具並穿著防滑防水鞋款");
         } else if (maxPop24h >= 40) {
@@ -862,15 +868,35 @@
       }
 
       async function fetchJsonWithTimeout(url, timeoutMs) {
-        const controller = new AbortController();
-        const timer = setTimeout(function () { controller.abort(); }, timeoutMs || 18000);
-        try {
-          const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
-          if (!response.ok) throw new Error("HTTP " + response.status);
-          return await response.json();
-        } finally {
-          clearTimeout(timer);
+        const limit = timeoutMs || 18000;
+        let lastError = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const controller = new AbortController();
+          const timer = setTimeout(function () { controller.abort(); }, limit);
+          try {
+            const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+            if (!response.ok) {
+              const error = new Error("HTTP " + response.status);
+              // Retry only transient server/rate-limit responses, never invalid requests.
+              if (attempt === 0 && [429, 500, 502, 503, 504].indexOf(response.status) !== -1) {
+                lastError = error;
+              } else {
+                throw error;
+              }
+            } else {
+              return await response.json();
+            }
+          } catch (error) {
+            lastError = error;
+            if (attempt > 0 || (error && error.name === "AbortError" && attempt > 0)) throw error;
+            // Network failures and timeouts get one short retry; HTTP 4xx do not.
+            if (error && /^HTTP 4\d\d$/.test(error.message || "")) throw error;
+          } finally {
+            clearTimeout(timer);
+          }
+          await new Promise(function (resolve) { setTimeout(resolve, 700); });
         }
+        throw lastError || new Error("Network request failed");
       }
 
       async function runPipeline(lat, lon) {
@@ -878,7 +904,7 @@
         const latsParam = grid.map(function (p) { return p.lat; }).join(",");
         const lonsParam = grid.map(function (p) { return p.lon; }).join(",");
 
-        setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 正在更新微氣候與雙影格雷達...");
+        setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 正在更新微氣候與多影格雷達...");
 
         try {
           const elevUrl = buildApiEndpoint("api", "/v1/elevation", {
@@ -890,7 +916,7 @@
             latitude: latsParam,
             longitude: lonsParam,
             current: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code",
-            minutely_15: "precipitation,precipitation_probability",
+            minutely_15: "precipitation",
             hourly: "temperature_2m,precipitation,precipitation_probability,weather_code,temperature_1000hPa,temperature_975hPa,temperature_950hPa,temperature_925hPa,temperature_900hPa,geopotential_height_1000hPa,geopotential_height_975hPa,geopotential_height_950hPa,geopotential_height_925hPa,geopotential_height_900hPa,boundary_layer_height,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa,wind_speed_500hPa,wind_direction_500hPa,wind_speed_300hPa,wind_direction_300hPa,wind_speed_250hPa,wind_direction_250hPa,cloud_cover_850hPa,cloud_cover_700hPa,cloud_cover_500hPa,cloud_cover_300hPa,cloud_cover_250hPa",
             wind_speed_unit: "ms",
             forecast_days: "2",
@@ -904,24 +930,30 @@
             timezone: "auto"
           });
 
-          const coreResults = await Promise.all([
-            fetchJsonWithTimeout(elevUrl, 18000),
-            fetchJsonWithTimeout(forecastUrl, 22000)
-          ]);
+          // Forecast is the only required source. Elevation and air quality fail independently.
+          const fcDataRaw = await fetchJsonWithTimeout(forecastUrl, 26000);
+          let elevData = null;
           let aqDataRaw = null;
-          try { aqDataRaw = await fetchJsonWithTimeout(aqUrl, 14000); }
-          catch (aqError) { console.warn("Air-quality data unavailable:", aqError); }
+          const optionalResults = await Promise.allSettled([
+            fetchJsonWithTimeout(elevUrl, 16000),
+            fetchJsonWithTimeout(aqUrl, 16000)
+          ]);
+          if (optionalResults[0].status === "fulfilled") elevData = optionalResults[0].value;
+          else console.warn("Elevation data unavailable; using forecast elevations:", optionalResults[0].reason);
+          if (optionalResults[1].status === "fulfilled") aqDataRaw = optionalResults[1].value;
+          else console.warn("Air-quality data unavailable:", optionalResults[1].reason);
 
-          const elevData = coreResults[0];
-          const fcDataRaw = coreResults[1];
-
-          const elevations = elevData.elevation || [];
+          const elevations = elevData && Array.isArray(elevData.elevation) ? elevData.elevation : [];
           const fcList = Array.isArray(fcDataRaw) ? fcDataRaw : [fcDataRaw];
           const aqList = aqDataRaw ? (Array.isArray(aqDataRaw) ? aqDataRaw : [aqDataRaw]) : [];
 
+          if (!fcList.length || !fcList[0] || !fcList[0].current || !fcList[0].hourly) {
+            throw new Error("Forecast API returned an incomplete response");
+          }
           const nodes = grid.map(function (pt, idx) {
             const fc = fcList[idx] || fcList[0];
             const aq = aqList[idx] || aqList[0];
+            if (!fc || !fc.current || !fc.hourly) throw new Error("Forecast location " + idx + " is incomplete");
             return {
               id: pt.id,
               ringKm: pt.ringKm,
@@ -929,7 +961,7 @@
               bearingDeg: pt.bearingDeg,
               lat: pt.lat,
               lon: pt.lon,
-              elevation: typeof elevations[idx] === "number" ? elevations[idx] : (fc.elevation || 0),
+              elevation: Number.isFinite(elevations[idx]) ? elevations[idx] : (Number.isFinite(fc.elevation) ? fc.elevation : 0),
               current: fc.current,
               minutely_15: fc.minutely_15,
               hourly: fc.hourly,
@@ -973,6 +1005,10 @@
           const synthWindSpd = Math.hypot(meanU, meanV);
           const synthWindDeg = (((Math.atan2(-meanU, -meanV) * 180) / Math.PI) + 360) % 360;
           const synthWindDir16 = degTo16Compass(synthWindDeg);
+          // Meteorological wind direction is the direction FROM which the wind blows.
+          const upwindRad = synthWindDeg * Math.PI / 180;
+          const upwindUx = Math.sin(upwindRad);
+          const upwindVy = Math.cos(upwindRad);
 
           const currentTimeMs = new Date(centerNode.current.time).getTime();
           let profileIdx = 0;
@@ -1185,10 +1221,12 @@
           );
           const currentIntensityText = classifyRainIntensity(currentRateMmHr);
 
+          // Open-Meteo's minutely_15 product does not expose precipitation_probability.
+          // Use the matching hourly probability instead of requesting an invalid variable.
           let currentPopInt = Math.round(
-            (m15Valid && m15.precipitation_probability && Number.isFinite(m15.precipitation_probability[m15StartIdx]))
-              ? m15.precipitation_probability[m15StartIdx]
-              : (centerNode.hourly.precipitation_probability[safeCurrHourIdx] || 0)
+            Number.isFinite(centerNode.hourly.precipitation_probability[safeCurrHourIdx])
+              ? centerNode.hourly.precipitation_probability[safeCurrHourIdx]
+              : 0
           );
           if (Number.isFinite(radarResult.overheadDbz) && radarResult.overheadDbz >= 25) {
             currentPopInt = Math.max(currentPopInt, 85);
@@ -1219,13 +1257,12 @@
             hourly24Items.push(twTimeLabel + "，" + estTempInt + "°，" + weatherText + "，降雨機率" + popInt + "%");
           }
 
-          let aqiSum = 0;
           let pm25Sum = 0;
           let pm10Sum = 0;
           let aqWSum = 0;
 
           nodes.forEach(function (n) {
-            if (!n.aqCurrent) return;
+            if (!n.aqCurrent || !Number.isFinite(n.aqCurrent.pm2_5) || !Number.isFinite(n.aqCurrent.pm10)) return;
             const elevDiffAbs = Math.abs(n.elevation - centerElev);
             const terrainFactor = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 350);
             let w = (n.ringKm === 0 ? 4.0 : 1.0 / (n.ringKm / 12)) * terrainFactor;
@@ -1235,14 +1272,17 @@
               const upwindBoost = 1 + Math.max(0, alignment) * Math.min(1.5, synthWindSpd / 4);
               w *= upwindBoost;
             }
-            if (!Number.isFinite(n.aqCurrent.us_aqi) || !Number.isFinite(n.aqCurrent.pm2_5) || !Number.isFinite(n.aqCurrent.pm10)) return;
-            aqiSum += n.aqCurrent.us_aqi * w;
             pm25Sum += n.aqCurrent.pm2_5 * w;
             pm10Sum += n.aqCurrent.pm10 * w;
             aqWSum += w;
           });
 
-          const finalAqiInt = aqWSum > 0 ? Math.round(aqiSum / aqWSum) : null;
+          // AQI is a piecewise index, not a linear physical concentration.
+          // Keep the provider's centre-grid US AQI rather than averaging AQI values.
+          const centerAqi = centerNode.aqCurrent && Number.isFinite(centerNode.aqCurrent.us_aqi)
+            ? centerNode.aqCurrent.us_aqi
+            : null;
+          const finalAqiInt = centerAqi === null ? null : Math.round(centerAqi);
           const finalPm25Int = aqWSum > 0 ? Math.round(pm25Sum / aqWSum) : null;
           const finalPm10Int = aqWSum > 0 ? Math.round(pm10Sum / aqWSum) : null;
           const aqiMeta = finalAqiInt === null ? { label: "暫無資料", cls: "" } : classifyAQI(finalAqiInt);
@@ -1292,10 +1332,11 @@
           });
 
           const nowStr = new Date().toLocaleTimeString("zh-TW", { hour12: false });
-          setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 海拔 " + Math.round(centerElev) + "m · 更新於 " + nowStr);
+          setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 海拔 " + Math.round(centerElev) + "m · 更新於 " + nowStr + " · Open-Meteo / RainViewer");
         } catch (err) {
-          console.error(err);
-          setMeta("資料連線異常，請點擊重新整理");
+          console.error("Weather pipeline failed:", err);
+          const reason = err && err.message ? err.message : "未知錯誤";
+          setMeta("天氣資料暫時無法取得（" + reason + "），請稍後重新整理");
         }
       }
 
