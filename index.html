@@ -917,7 +917,7 @@
             longitude: lonsParam,
             current: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code",
             minutely_15: "precipitation",
-            hourly: "temperature_2m,precipitation,precipitation_probability,weather_code,temperature_1000hPa,temperature_975hPa,temperature_950hPa,temperature_925hPa,temperature_900hPa,geopotential_height_1000hPa,geopotential_height_975hPa,geopotential_height_950hPa,geopotential_height_925hPa,geopotential_height_900hPa,boundary_layer_height,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa,wind_speed_500hPa,wind_direction_500hPa,wind_speed_300hPa,wind_direction_300hPa,wind_speed_250hPa,wind_direction_250hPa,cloud_cover_850hPa,cloud_cover_700hPa,cloud_cover_500hPa,cloud_cover_300hPa,cloud_cover_250hPa",
+            hourly: "temperature_2m,precipitation,precipitation_probability,weather_code,temperature_1000hPa,temperature_950hPa,temperature_925hPa,temperature_900hPa,geopotential_height_1000hPa,geopotential_height_950hPa,geopotential_height_925hPa,geopotential_height_900hPa,boundary_layer_height,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa,wind_speed_500hPa,wind_direction_500hPa,wind_speed_300hPa,wind_direction_300hPa,wind_speed_250hPa,wind_direction_250hPa,cloud_cover_850hPa,cloud_cover_700hPa,cloud_cover_500hPa,cloud_cover_300hPa,cloud_cover_250hPa",
             wind_speed_unit: "ms",
             forecast_days: "2",
             timezone: "auto"
@@ -930,22 +930,30 @@
             timezone: "auto"
           });
 
-          // Forecast is the only required source. Elevation and air quality fail independently.
-          const fcDataRaw = await fetchJsonWithTimeout(forecastUrl, 26000);
-          let elevData = null;
-          let aqDataRaw = null;
-          const optionalResults = await Promise.allSettled([
-            fetchJsonWithTimeout(elevUrl, 16000),
-            fetchJsonWithTimeout(aqUrl, 16000)
-          ]);
-          if (optionalResults[0].status === "fulfilled") elevData = optionalResults[0].value;
-          else console.warn("Elevation data unavailable; using forecast elevations:", optionalResults[0].reason);
-          if (optionalResults[1].status === "fulfilled") aqDataRaw = optionalResults[1].value;
-          else console.warn("Air-quality data unavailable:", optionalResults[1].reason);
-
-          const elevations = elevData && Array.isArray(elevData.elevation) ? elevData.elevation : [];
+          // Load the main forecast first. If an advanced variable is rejected, retry
+          // with a small, widely-supported set so core weather values can still render.
+          let fcDataRaw;
+          try {
+            fcDataRaw = await fetchJsonWithTimeout(forecastUrl, 26000);
+          } catch (advancedError) {
+            console.warn("Extended forecast request failed; retrying basic forecast:", advancedError);
+            const basicUrl = buildApiEndpoint("api", "/v1/forecast", {
+              latitude: latsParam,
+              longitude: lonsParam,
+              current: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code",
+              minutely_15: "precipitation",
+              hourly: "temperature_2m,precipitation,precipitation_probability,weather_code",
+              wind_speed_unit: "ms",
+              forecast_days: "2",
+              timezone: "auto"
+            });
+            fcDataRaw = await fetchJsonWithTimeout(basicUrl, 26000);
+          }
+          // Elevation is already included in the forecast response. Air quality is
+          // deliberately fetched later so it cannot delay the weather dashboard.
+          const elevations = [];
           const fcList = Array.isArray(fcDataRaw) ? fcDataRaw : [fcDataRaw];
-          const aqList = aqDataRaw ? (Array.isArray(aqDataRaw) ? aqDataRaw : [aqDataRaw]) : [];
+          const aqList = []; // Air quality is loaded independently after the main forecast renders.
 
           if (!fcList.length || !fcList[0] || !fcList[0].current || !fcList[0].hourly) {
             throw new Error("Forecast API returned an incomplete response");
@@ -1059,7 +1067,6 @@
           const boundaryLayerHeight = centerNode.hourly.boundary_layer_height && centerNode.hourly.boundary_layer_height[profileIdx];
           const thermalLevels = [
             { t: centerNode.hourly.temperature_1000hPa, z: centerNode.hourly.geopotential_height_1000hPa },
-            { t: centerNode.hourly.temperature_975hPa, z: centerNode.hourly.geopotential_height_975hPa },
             { t: centerNode.hourly.temperature_950hPa, z: centerNode.hourly.geopotential_height_950hPa },
             { t: centerNode.hourly.temperature_925hPa, z: centerNode.hourly.geopotential_height_925hPa },
             { t: centerNode.hourly.temperature_900hPa, z: centerNode.hourly.geopotential_height_900hPa }
@@ -1088,8 +1095,7 @@
             if (denominator > 10000) lapseRateCPerKm = Math.max(-5, Math.min(10, -(numerator / denominator) * 1000));
           }
 
-          const radarResult = await analyzeRadarDbzDualFrame(lat, lon, steeringWindDeg, steeringWindSpd);
-
+          const radarResult = { summary: "雷達資料載入中...", hasThreat: false };
 
           let weightedBaseTemp = 0;
           let weightedBaseRh = 0;
@@ -1333,6 +1339,30 @@
 
           const nowStr = new Date().toLocaleTimeString("zh-TW", { hour12: false });
           setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 海拔 " + Math.round(centerElev) + "m · 更新於 " + nowStr + " · Open-Meteo / RainViewer");
+
+          // Optional services update their own fields after the core forecast is visible.
+          fetchJsonWithTimeout(aqUrl, 12000).then(function (aqRaw) {
+            const aqArr = Array.isArray(aqRaw) ? aqRaw : [aqRaw];
+            const aqCenter = aqArr[0] && aqArr[0].current ? aqArr[0].current : null;
+            if (!aqCenter) return;
+            const aqi = Number.isFinite(aqCenter.us_aqi) ? Math.round(aqCenter.us_aqi) : null;
+            const pm25 = Number.isFinite(aqCenter.pm2_5) ? Math.round(aqCenter.pm2_5) : null;
+            const pm10 = Number.isFinite(aqCenter.pm10) ? Math.round(aqCenter.pm10) : null;
+            const meta = aqi === null ? { label: "暫無資料", cls: "" } : classifyAQI(aqi);
+            const badge = document.getElementById("val-aqi-cat");
+            badge.textContent = meta.label;
+            badge.className = "tag " + meta.cls;
+            document.getElementById("val-aqi").textContent = aqi === null ? "--" : aqi;
+            document.getElementById("val-pm25").textContent = pm25 === null ? "--" : pm25;
+            document.getElementById("val-pm10").textContent = pm10 === null ? "--" : pm10;
+          }).catch(function (e) { console.warn("Air-quality update skipped:", e); });
+
+          analyzeRadarDbzDualFrame(lat, lon, steeringWindDeg, steeringWindSpd).then(function (radar) {
+            document.getElementById("val-radar-summary").textContent = radar.summary;
+            if (radar.hasThreat) {
+              document.getElementById("val-clothing-advice").textContent = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h, true);
+            }
+          }).catch(function (e) { console.warn("Radar update skipped:", e); });
         } catch (err) {
           console.error("Weather pipeline failed:", err);
           const reason = err && err.message ? err.message : "未知錯誤";
