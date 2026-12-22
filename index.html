@@ -218,9 +218,9 @@
     }
 
     .kv-item .v.radar-line {
-      font-size: 0.92rem;
+      font-size: 0.9rem;
       color: var(--accent-cyan);
-      line-height: 1.45;
+      line-height: 1.5;
     }
 
     .plain-list {
@@ -325,7 +325,7 @@
             <div class="v"><span id="val-next-60m-rain">-.-</span> mm/h</div>
           </div>
           <div class="kv-item full-span">
-            <div class="v radar-line" id="val-radar-summary">雷達回波: 正在掃描周邊對流回波...</div>
+            <div class="v radar-line" id="val-radar-summary">雷達回波: 正在進行雙影格對流位移追蹤...</div>
           </div>
         </div>
         <ul class="plain-list" id="list-nowcast-90m">
@@ -351,20 +351,18 @@
         "西", "西北西", "西北", "北北西"
       ];
 
-      const DIRS_8 = [
-        { name: "北", deg: 0 },
-        { name: "東北", deg: 45 },
-        { name: "東", deg: 90 },
-        { name: "東南", deg: 135 },
-        { name: "南", deg: 180 },
-        { name: "西南", deg: 225 },
-        { name: "西", deg: 270 },
-        { name: "西北", deg: 315 }
+      const SAMPLING_OFFSETS = [
+        { ringKm: 0,  dirName: "中心", bearingDeg: 0 },
+        { ringKm: 12, dirName: "北",   bearingDeg: 0 },
+        { ringKm: 12, dirName: "東",   bearingDeg: 90 },
+        { ringKm: 12, dirName: "南",   bearingDeg: 180 },
+        { ringKm: 12, dirName: "西",   bearingDeg: 270 },
+        { ringKm: 28, dirName: "東北", bearingDeg: 45 },
+        { ringKm: 28, dirName: "東南", bearingDeg: 135 },
+        { ringKm: 28, dirName: "西南", bearingDeg: 225 },
+        { ringKm: 28, dirName: "西北", bearingDeg: 315 }
       ];
 
-      const DIST_RINGS_KM = [10, 25, 50];
-
-      // RainViewer Universal Blue (scheme 2) 色階對照表 -> dBZ 數值
       const RADAR_PALETTE_DBZ = [
         { r: 136, g: 221, b: 238, dbz: 10 },
         { r: 0,   g: 153, b: 204, dbz: 18 },
@@ -397,6 +395,13 @@
         return bestDbz;
       }
 
+      function dbzToEstRainMmHr(dbz) {
+        if (dbz < 15) return 0;
+        const z = Math.pow(10, dbz / 10);
+        const r = Math.pow(z / 200, 0.625);
+        return Math.min(80, r);
+      }
+
       function latLonToTileFloat(lat, lon, zoom) {
         const n = Math.pow(2, zoom);
         const x = ((lon + 180) / 360) * n;
@@ -405,7 +410,110 @@
         return { x: x, y: y };
       }
 
-      async function analyzeRadarDbz(lat, lon, windDeg, windSpdMs) {
+      function loadTileDbzGrid(tileUrl) {
+        return new Promise(function (resolve, reject) {
+          const image = new Image();
+          image.crossOrigin = "Anonymous";
+          image.onload = function () {
+            const canvas = document.createElement("canvas");
+            canvas.width = 256;
+            canvas.height = 256;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(image, 0, 0);
+            const imgData = ctx.getImageData(0, 0, 256, 256).data;
+            const grid = new Uint8Array(256 * 256);
+            for (let i = 0; i < 256 * 256; i++) {
+              const idx = i * 4;
+              grid[i] = rgbToDbz(imgData[idx], imgData[idx + 1], imgData[idx + 2], imgData[idx + 3]);
+            }
+            resolve(grid);
+          };
+          image.onerror = function () {
+            reject(new Error("Radar tile load error"));
+          };
+          image.src = tileUrl;
+        });
+      }
+
+      function estimateCloudMotion(prevGrid, currGrid, pxCenter, pyCenter, kmPerPixel, dtMinutes) {
+        if (!prevGrid || !currGrid || dtMinutes <= 0) return null;
+
+        const searchRadiusPx = Math.min(42, Math.max(25, Math.round(45 / kmPerPixel)));
+        const maxShiftPx = Math.min(22, Math.max(8, Math.round((90 * (dtMinutes / 60)) / kmPerPixel)));
+
+        let activePixels = 0;
+        for (let dy = -searchRadiusPx; dy <= searchRadiusPx; dy += 2) {
+          for (let dx = -searchRadiusPx; dx <= searchRadiusPx; dx += 2) {
+            const x = pxCenter + dx;
+            const y = pyCenter + dy;
+            if (x >= 0 && x < 256 && y >= 0 && y < 256) {
+              if (currGrid[y * 256 + x] >= 18) activePixels++;
+            }
+          }
+        }
+
+        if (activePixels < 8) return null;
+
+        let bestDx = 0;
+        let bestDy = 0;
+        let bestScore = Infinity;
+        let zeroShiftScore = Infinity;
+
+        for (let sdy = -maxShiftPx; sdy <= maxShiftPx; sdy++) {
+          for (let sdx = -maxShiftPx; sdx <= maxShiftPx; sdx++) {
+            let sad = 0;
+            let count = 0;
+            for (let dy = -searchRadiusPx; dy <= searchRadiusPx; dy += 2) {
+              for (let dx = -searchRadiusPx; dx <= searchRadiusPx; dx += 2) {
+                const cx = pxCenter + dx;
+                const cy = pyCenter + dy;
+                const px = cx - sdx;
+                const py = cy - sdy;
+                if (cx >= 0 && cx < 256 && cy >= 0 && cy < 256 && px >= 0 && px < 256 && py >= 0 && py < 256) {
+                  const cVal = currGrid[cy * 256 + cx];
+                  const pVal = prevGrid[py * 256 + px];
+                  sad += Math.abs(cVal - pVal);
+                  count++;
+                }
+              }
+            }
+            if (count > 0) {
+              const meanErr = sad / count;
+              if (sdx === 0 && sdy === 0) zeroShiftScore = meanErr;
+              if (meanErr < bestScore) {
+                bestScore = meanErr;
+                bestDx = sdx;
+                bestDy = sdy;
+              }
+            }
+          }
+        }
+
+        if (zeroShiftScore - bestScore < 0.35 && (bestDx !== 0 || bestDy !== 0)) {
+          return {
+            speedKmh: 0,
+            speedMs: 0,
+            fromBearingDeg: null,
+            isStationary: true
+          };
+        }
+
+        const distKm = Math.hypot(bestDx, bestDy) * kmPerPixel;
+        const speedKmh = (distKm / dtMinutes) * 60;
+        const speedMs = speedKmh / 3.6;
+
+        const fromRad = Math.atan2(-bestDx, bestDy);
+        const fromBearingDeg = (((fromRad * 180) / Math.PI) + 360) % 360;
+
+        return {
+          speedKmh: speedKmh,
+          speedMs: speedMs,
+          fromBearingDeg: fromBearingDeg,
+          isStationary: speedKmh < 3
+        };
+      }
+
+      async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindSpdMs) {
         try {
           const metaUrl = "https://" + "rainviewer.com" + "/public/weather-maps.json";
           const metaRes = await fetch(metaUrl);
@@ -414,10 +522,19 @@
 
           const pastFrames = (meta.radar && Array.isArray(meta.radar.past)) ? meta.radar.past : [];
           if (pastFrames.length === 0) {
-            return { summary: "雷達回波: 0 dBZ，無明顯降水回波", hasThreat: false, overheadDbz: 0 };
+            return {
+              summary: "雷達回波: 0 dBZ，無明顯降水回波",
+              hasThreat: false,
+              overheadDbz: 0,
+              incomingDbz: 0,
+              etaMin: null
+            };
           }
 
           const latestFrame = pastFrames[pastFrames.length - 1];
+          const prevIdx = Math.max(0, pastFrames.length - 3);
+          const prevFrame = (prevIdx < pastFrames.length - 1) ? pastFrames[prevIdx] : null;
+
           const host = meta.host || ("https://" + "rainviewer.com");
           const zoom = 7;
           const tileFloat = latLonToTileFloat(lat, lon, zoom);
@@ -426,24 +543,18 @@
           const pxCenter = Math.floor((tileFloat.x - tileX) * 256);
           const pyCenter = Math.floor((tileFloat.y - tileY) * 256);
 
-          const tileUrl = host + latestFrame.path + "/256/" + zoom + "/" + tileX + "/" + tileY + "/2/1_0.png";
+          const latestTileUrl = host + latestFrame.path + "/256/" + zoom + "/" + tileX + "/" + tileY + "/2/1_0.png";
+          const prevTileUrl = prevFrame
+            ? (host + prevFrame.path + "/256/" + zoom + "/" + tileX + "/" + tileY + "/2/1_0.png")
+            : null;
 
-          const img = await new Promise(function (resolve, reject) {
-            const image = new Image();
-            image.crossOrigin = "Anonymous";
-            image.onload = function () { resolve(image); };
-            image.onerror = function () { reject(new Error("Tile load error")); };
-            image.src = tileUrl;
-          });
+          const grids = await Promise.all([
+            loadTileDbzGrid(latestTileUrl),
+            prevTileUrl ? loadTileDbzGrid(prevTileUrl).catch(function () { return null; }) : Promise.resolve(null)
+          ]);
 
-          const canvas = document.createElement("canvas");
-          canvas.width = 256;
-          canvas.height = 256;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0);
-          const imgData = ctx.getImageData(0, 0, 256, 256).data;
-
-          // 每像素在 zoom 7 台灣緯度約為 1.11 公里
+          const currGrid = grids[0];
+          const prevGrid = grids[1];
           const kmPerPixel = (40075.016686 * Math.cos((lat * Math.PI) / 180)) / (256 * Math.pow(2, zoom));
 
           function sampleMaxDbzAtOffsetKm(distKm, bearingDeg, radiusPx) {
@@ -458,8 +569,7 @@
                 const sx = cx + ox;
                 const sy = cy + oy;
                 if (sx >= 0 && sx < 256 && sy >= 0 && sy < 256) {
-                  const idx = (sy * 256 + sx) * 4;
-                  const d = rgbToDbz(imgData[idx], imgData[idx + 1], imgData[idx + 2], imgData[idx + 3]);
+                  const d = currGrid[sy * 256 + sx];
                   if (d > maxD) maxD = d;
                 }
               }
@@ -467,15 +577,31 @@
             return maxD;
           }
 
-          // 1. 掃描頭頂 (半徑約 2km)
           const overheadDbz = sampleMaxDbzAtOffsetKm(0, 0, 2);
 
-          // 2. 沿著上風處 (windDeg 方向，扇形 +/- 20 度) 掃描 4km ~ 30km 內的強回波
+          const dtMinutes = (prevFrame && latestFrame.time && prevFrame.time)
+            ? Math.round((latestFrame.time - prevFrame.time) / 60)
+            : 20;
+          const motion = estimateCloudMotion(prevGrid, currGrid, pxCenter, pyCenter, kmPerPixel, dtMinutes);
+
+          let scanBearingDeg = fallbackWindDeg;
+          let effectiveSpeedMs = Math.max(fallbackWindSpdMs, 3.0);
+          let motionTag = "";
+
+          if (motion && !motion.isStationary && motion.fromBearingDeg !== null) {
+            scanBearingDeg = motion.fromBearingDeg;
+            effectiveSpeedMs = Math.max(motion.speedMs, 2.0);
+            const cloudFromDir = degTo16Compass(motion.fromBearingDeg).replace("風", "側");
+            motionTag = "（雲團自" + cloudFromDir + "以 " + Math.round(motion.speedKmh) + "km/h 移入）";
+          } else if (motion && motion.isStationary) {
+            motionTag = "（周邊對流移動緩慢）";
+          }
+
           let nearestCellDist = null;
           let nearestCellDbz = 0;
-          const scanAngles = [windDeg - 18, windDeg, windDeg + 18];
+          const scanAngles = [scanBearingDeg - 18, scanBearingDeg, scanBearingDeg + 18];
 
-          for (let dKm = 4; dKm <= 30; dKm += 2) {
+          for (let dKm = 4; dKm <= 32; dKm += 2) {
             let maxAtDist = 0;
             for (let a = 0; a < scanAngles.length; a++) {
               const val = sampleMaxDbzAtOffsetKm(dKm, scanAngles[a], 1);
@@ -488,51 +614,62 @@
             }
           }
 
-          // 組合純文字結論
-          const effectiveSpeedMs = Math.max(windSpdMs, 2.5);
           if (overheadDbz >= 35) {
             return {
-              summary: "雷達回波: " + overheadDbz + " dBZ，頭頂正有強對流降水回波",
+              summary: "雷達回波: " + overheadDbz + " dBZ，頭頂正有強對流降水回波" + motionTag,
               hasThreat: true,
-              overheadDbz: overheadDbz
+              overheadDbz: overheadDbz,
+              incomingDbz: overheadDbz,
+              etaMin: 0
             };
           }
+
           if (overheadDbz >= 15) {
-            if (nearestCellDist !== null && nearestCellDbz > overheadDbz + 8) {
+            if (nearestCellDist !== null && nearestCellDbz > overheadDbz + 6) {
               const etaMin = Math.max(3, Math.round((nearestCellDist * 1000) / effectiveSpeedMs / 60));
               return {
-                summary: "雷達回波: " + overheadDbz + " dBZ，上風處 " + nearestCellDist + "km 較強回波(" + nearestCellDbz + " dBZ)預計約 " + etaMin + " 分鐘後移入",
+                summary: "雷達回波: " + overheadDbz + " dBZ，上游 " + nearestCellDist + "km 較強回波(" + nearestCellDbz + " dBZ)預計約 " + etaMin + " 分鐘後移入" + motionTag,
                 hasThreat: nearestCellDbz >= 30,
-                overheadDbz: overheadDbz
+                overheadDbz: overheadDbz,
+                incomingDbz: nearestCellDbz,
+                etaMin: etaMin
               };
             }
             return {
-              summary: "雷達回波: " + overheadDbz + " dBZ，周邊有弱降水回波",
+              summary: "雷達回波: " + overheadDbz + " dBZ，周邊有弱降水回波" + motionTag,
               hasThreat: overheadDbz >= 25,
-              overheadDbz: overheadDbz
+              overheadDbz: overheadDbz,
+              incomingDbz: overheadDbz,
+              etaMin: 0
             };
           }
 
           if (nearestCellDist !== null) {
-            const etaMin = Math.max(5, Math.round((nearestCellDist * 1000) / effectiveSpeedMs / 60));
+            const etaMin = Math.max(4, Math.round((nearestCellDist * 1000) / effectiveSpeedMs / 60));
             return {
-              summary: "雷達回波: 0 dBZ，上風處 " + nearestCellDist + "km 有回波(" + nearestCellDbz + " dBZ)預計約 " + etaMin + " 分鐘後逼近",
-              hasThreat: nearestCellDbz >= 30 && etaMin <= 60,
-              overheadDbz: 0
+              summary: "雷達回波: 0 dBZ，上游 " + nearestCellDist + "km 有回波(" + nearestCellDbz + " dBZ)預計約 " + etaMin + " 分鐘後逼近" + motionTag,
+              hasThreat: nearestCellDbz >= 28 && etaMin <= 65,
+              overheadDbz: 0,
+              incomingDbz: nearestCellDbz,
+              etaMin: etaMin
             };
           }
 
           return {
-            summary: "雷達回波: 0 dBZ，無明顯降水回波",
+            summary: "雷達回波: 0 dBZ，上游及周邊無明顯降水回波",
             hasThreat: false,
-            overheadDbz: 0
+            overheadDbz: 0,
+            incomingDbz: 0,
+            etaMin: null
           };
         } catch (e) {
-          console.warn("Radar pixel scan skipped:", e);
+          console.warn("Radar dual-frame scan skipped:", e);
           return {
             summary: "雷達回波: 0 dBZ，無明顯降水回波",
             hasThreat: false,
-            overheadDbz: 0
+            overheadDbz: 0,
+            incomingDbz: 0,
+            etaMin: null
           };
         }
       }
@@ -560,24 +697,27 @@
       }
 
       function buildSamplingGrid(centerLat, centerLon) {
-        const points = [
-          { id: 0, ringKm: 0, dirName: "中心", bearingDeg: 0, lat: centerLat, lon: centerLon }
-        ];
-        let idCounter = 1;
-        for (const dist of DIST_RINGS_KM) {
-          for (const d of DIRS_8) {
-            const pt = destinationPoint(centerLat, centerLon, dist, d.deg);
-            points.push({
-              id: idCounter++,
-              ringKm: dist,
-              dirName: d.name,
-              bearingDeg: d.deg,
-              lat: pt.lat,
-              lon: pt.lon
-            });
+        return SAMPLING_OFFSETS.map(function (item, idx) {
+          if (item.ringKm === 0) {
+            return {
+              id: idx,
+              ringKm: 0,
+              dirName: item.dirName,
+              bearingDeg: 0,
+              lat: centerLat,
+              lon: centerLon
+            };
           }
-        }
-        return points;
+          const pt = destinationPoint(centerLat, centerLon, item.ringKm, item.bearingDeg);
+          return {
+            id: idx,
+            ringKm: item.ringKm,
+            dirName: item.dirName,
+            bearingDeg: item.bearingDeg,
+            lat: pt.lat,
+            lon: pt.lon
+          };
+        });
       }
 
       function degTo16Compass(deg) {
@@ -678,7 +818,7 @@
         }
 
         if (radarThreat) {
-          parts.push("雷達偵測上風處有對流降水回波逼近，出門請務必攜帶雨具");
+          parts.push("雙影格雷達偵測對流降水回波正朝此處逼近，出門請務必攜帶雨具");
         } else if (hasRainSoon) {
           parts.push("短時內有明顯降雨訊號，出門請務必攜帶雨具並穿著防滑防水鞋款");
         } else if (maxPop24h >= 40) {
@@ -708,7 +848,7 @@
         const latsParam = grid.map(function (p) { return p.lat; }).join(",");
         const lonsParam = grid.map(function (p) { return p.lon; }).join(",");
 
-        setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 正在更新氣象數據...");
+        setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 正在更新微氣候與雙影格雷達...");
 
         try {
           const elevUrl = buildApiEndpoint("api", "/v1/elevation", {
@@ -782,15 +922,17 @@
             }
           }
           const coastDistKm = minSeaDist !== null
-            ? (centerElev <= 5 && minSeaDist === 10 ? 3.5 : minSeaDist)
-            : 50;
+            ? (centerElev <= 5 && minSeaDist <= 12 ? 4.0 : minSeaDist)
+            : 40;
           const marineWeight = minSeaDist !== null ? Math.exp(-coastDistKm / 25) : 0.05;
 
           let sumU = 0;
           let sumV = 0;
           let sumW = 0;
           nodes.forEach(function (n) {
-            const w = n.ringKm === 0 ? 4.0 : 1.0 / (n.ringKm / 10);
+            const elevDiffAbs = Math.abs(n.elevation - centerElev);
+            const terrainShieldFactor = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 300);
+            const w = (n.ringKm === 0 ? 5.0 : 1.0 / (n.ringKm / 12)) * terrainShieldFactor;
             const spd = n.current.wind_speed_10m || 0;
             const dirRad = ((n.current.wind_direction_10m || 0) * Math.PI) / 180;
             const u = -spd * Math.sin(dirRad);
@@ -805,8 +947,7 @@
           const synthWindDeg = (((Math.atan2(-meanU, -meanV) * 180) / Math.PI) + 360) % 360;
           const synthWindDir16 = degTo16Compass(synthWindDeg);
 
-          // 同步執行雷達回波 dBZ 像素分析與上風處雲團追蹤
-          const radarResult = await analyzeRadarDbz(lat, lon, synthWindDeg, synthWindSpd);
+          const radarResult = await analyzeRadarDbzDualFrame(lat, lon, synthWindDeg, synthWindSpd);
 
           const upwindRad = (synthWindDeg * Math.PI) / 180;
           const upwindUx = Math.sin(upwindRad);
@@ -819,8 +960,8 @@
             const bRad = (n.bearingDeg * Math.PI) / 180;
             const dirUx = Math.sin(bRad);
             const dirVy = Math.cos(bRad);
-            const elevDiff = n.elevation - centerElev;
-            const slope = elevDiff / n.ringKm;
+            const clampedElevDiff = Math.max(-800, Math.min(800, n.elevation - centerElev));
+            const slope = clampedElevDiff / n.ringKm;
             const alignment = upwindUx * dirUx + upwindVy * dirVy;
             const w = 1.0 / n.ringKm;
             orographicScore += (-slope * alignment) * w;
@@ -830,12 +971,12 @@
 
           let oroTempDelta = 0;
           let oroRhDelta = 0;
-          if (orographicIndex > 2.2) {
-            oroTempDelta = -Math.min(1.2, (orographicIndex - 2.2) * 0.08) * Math.min(1.5, synthWindSpd / 3);
-            oroRhDelta = Math.min(8, (orographicIndex - 2.2) * 0.6);
-          } else if (orographicIndex < -2.2) {
-            oroTempDelta = Math.min(1.8, Math.abs(orographicIndex + 2.2) * 0.11) * Math.min(1.5, synthWindSpd / 3);
-            oroRhDelta = -Math.min(10, Math.abs(orographicIndex + 2.2) * 0.8);
+          if (orographicIndex > 2.5) {
+            oroTempDelta = -Math.min(1.0, (orographicIndex - 2.5) * 0.07) * Math.min(1.4, synthWindSpd / 3);
+            oroRhDelta = Math.min(6, (orographicIndex - 2.5) * 0.5);
+          } else if (orographicIndex < -2.5) {
+            oroTempDelta = Math.min(1.5, Math.abs(orographicIndex + 2.5) * 0.09) * Math.min(1.4, synthWindSpd / 3);
+            oroRhDelta = -Math.min(8, Math.abs(orographicIndex + 2.5) * 0.6);
           }
 
           let weightedBaseTemp = 0;
@@ -844,10 +985,13 @@
           let baseWeightTotal = 0;
 
           nodes.forEach(function (n) {
-            const lapseCorrectedTemp = n.current.temperature_2m + ((n.elevation - centerElev) / 100) * 0.65;
+            const elevDiff = n.elevation - centerElev;
+            const elevDiffAbs = Math.abs(elevDiff);
+            const lapseCorrectedTemp = n.current.temperature_2m + (elevDiff / 100) * 0.65;
+            const terrainSimilarity = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 450);
             const nIsCoastal = n.elevation <= 15;
-            const coastalSimilarity = (centerElev <= 30 && nIsCoastal) ? (1 + 0.35 * marineWeight) : 1.0;
-            const distW = n.ringKm === 0 ? 5.0 : (1.0 / (n.ringKm / 10)) * coastalSimilarity;
+            const coastalSimilarity = (centerElev <= 30 && nIsCoastal) ? (1 + 0.3 * marineWeight) : 1.0;
+            const distW = (n.ringKm === 0 ? 6.0 : (1.0 / (n.ringKm / 12)) * coastalSimilarity) * terrainSimilarity;
 
             weightedBaseTemp += lapseCorrectedTemp * distW;
             weightedBaseRh += n.current.relative_humidity_2m * distW;
@@ -894,22 +1038,20 @@
             });
           }
 
-          const nearNodes = nodes.filter(function (n) { return n.ringKm <= 10; });
+          const nearNodes = nodes.filter(function (n) { return n.ringKm <= 12; });
           const rates15m = [];
           for (let k = 0; k < 8; k++) {
             const idx = Math.min(m15.time.length - 1, m15StartIdx + k);
             let p15Sum = 0;
             let wSum = 0;
             nearNodes.forEach(function (n) {
-              const w = n.ringKm === 0 ? 3.0 : 1.0;
+              const w = n.ringKm === 0 ? 4.0 : 1.0;
               const val = (n.minutely_15 && n.minutely_15.precipitation) ? (n.minutely_15.precipitation[idx] || 0) : 0;
               p15Sum += val * w;
               wSum += w;
             });
             rates15m.push((p15Sum / wSum) * 4);
           }
-
-          const next60MinRainMmH = (rates15m[0] + rates15m[1] + rates15m[2] + rates15m[3]) / 4;
 
           function getInterpolatedRateAtMinute(targetMin) {
             const pos = targetMin / 15;
@@ -919,6 +1061,9 @@
             return rates15m[i0] * (1 - frac) + rates15m[i1] * frac;
           }
 
+          const radarOverheadRain = dbzToEstRainMmHr(radarResult.overheadDbz);
+          const radarIncomingRain = dbzToEstRainMmHr(radarResult.incomingDbz);
+
           const baseStart = new Date(nowLocal.getTime());
           baseStart.setSeconds(0, 0);
 
@@ -927,7 +1072,21 @@
             const tStart = new Date(baseStart.getTime() + s * 10 * 60000);
             const tEnd = new Date(baseStart.getTime() + (s + 1) * 10 * 60000);
             const midMinute = s * 10 + 5;
-            const interpRate = getInterpolatedRateAtMinute(midMinute);
+            let interpRate = getInterpolatedRateAtMinute(midMinute);
+
+            if (radarOverheadRain > 0 && midMinute <= 35) {
+              const decay = 1 - (midMinute / 45);
+              interpRate = Math.max(interpRate, radarOverheadRain * decay);
+            }
+
+            if (radarResult.etaMin !== null && radarResult.etaMin > 0 && radarIncomingRain > 0) {
+              const distFromArrival = Math.abs(midMinute - radarResult.etaMin);
+              if (distFromArrival <= 20) {
+                const bellWeight = 1 - (distFromArrival / 25);
+                interpRate = Math.max(interpRate, radarIncomingRain * bellWeight * 0.85);
+              }
+            }
+
             slots90m.push({
               rangeLabel: formatHHMM24(tStart) + "-" + formatHHMM24(tEnd),
               rateMmHr: interpRate,
@@ -935,13 +1094,27 @@
             });
           }
 
-          const currentRateMmHr = Math.max((centerNode.current.precipitation || 0) * 4, rates15m[0]);
+          const next60MinRainMmH = slots90m.slice(0, 6).reduce(function (acc, item) {
+            return acc + item.rateMmHr;
+          }, 0) / 6;
+
+          const currentRateMmHr = Math.max(
+            (centerNode.current.precipitation || 0) * 4,
+            rates15m[0],
+            radarOverheadRain
+          );
           const currentIntensityText = classifyRainIntensity(currentRateMmHr);
-          const currentPopInt = Math.round(
+
+          let currentPopInt = Math.round(
             (m15 && m15.precipitation_probability && m15.precipitation_probability[m15StartIdx] != null)
               ? m15.precipitation_probability[m15StartIdx]
               : (centerNode.hourly.precipitation_probability[safeCurrHourIdx] || 0)
           );
+          if (radarResult.overheadDbz >= 25) {
+            currentPopInt = Math.max(currentPopInt, 85);
+          } else if (radarResult.hasThreat) {
+            currentPopInt = Math.max(currentPopInt, 70);
+          }
 
           const tempCorrectionDelta = finalTemp - centerNode.current.temperature_2m;
           const hourly24Items = [];
@@ -973,7 +1146,9 @@
 
           nodes.forEach(function (n) {
             if (!n.aqCurrent) return;
-            let w = n.ringKm === 0 ? 3.5 : 1.0 / (n.ringKm / 10);
+            const elevDiffAbs = Math.abs(n.elevation - centerElev);
+            const terrainFactor = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 350);
+            let w = (n.ringKm === 0 ? 4.0 : 1.0 / (n.ringKm / 12)) * terrainFactor;
             if (n.ringKm > 0) {
               const bRad = (n.bearingDeg * Math.PI) / 180;
               const alignment = upwindUx * Math.sin(bRad) + upwindVy * Math.cos(bRad);
