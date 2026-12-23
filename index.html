@@ -364,8 +364,7 @@
         { ringKm: 28, dirName: "西北", bearingDeg: 315 }
       ];
 
-      // RainViewer colour scheme 2 (Universal Blue), sampled from its official RGBA table.
-      // Do not use the legacy Original palette here: it no longer matches scheme 2.
+      // RainViewer color scheme 2 palette reference points
       const RADAR_PALETTE_DBZ = [
         { r: 0,   g: 90,  b: 0,   dbz: 0 },
         { r: 0,   g: 126, b: 0,   dbz: 5 },
@@ -385,10 +384,19 @@
       ];
 
       const RGB_DBZ_CACHE = new Map();
-      const RGB_DBZ_CACHE_LIMIT = 4096;
+      const RGB_DBZ_CACHE_LIMIT = 8192;
+
+      // Time-keyed tile cache so stale CDN responses never pollute newer radar frames
+      const TILE_GRID_CACHE = new Map();
+      const TILE_GRID_CACHE_LIMIT = 192;
+      const PREFETCH_INFLIGHT = new Set();
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
 
       function rgbToDbz(r, g, b, a) {
-        if (a < 25) return 0;
+        if (a < 32) return 0;
         const cacheKey = (r << 16) | (g << 8) | b;
         if (RGB_DBZ_CACHE.has(cacheKey)) return RGB_DBZ_CACHE.get(cacheKey);
         let bestDbz = 0;
@@ -404,78 +412,146 @@
             bestDbz = p.dbz;
           }
         }
-        // RainViewer tiles contain anti-aliased palette colours. Reject pixels too far
-        // from the known radar palette so labels/backgrounds do not become false echoes.
-        const result = minDist <= 18000 ? bestDbz : 0;
+        // Tighter palette distance threshold to reject anti-aliased labels & sea clutter
+        const result = minDist <= 9800 ? bestDbz : 0;
         if (RGB_DBZ_CACHE.size >= RGB_DBZ_CACHE_LIMIT) RGB_DBZ_CACHE.clear();
         RGB_DBZ_CACHE.set(cacheKey, result);
         return result;
       }
 
-      // Initial, adjustable Z-R relationships. These are generic starting values,
-      // not locally calibrated Taiwan-specific coefficients.
-      const RAIN_ESTIMATION = {
-        stratiformZ: 200,
-        convectiveZ: 55,
-        exponent: 1.6,
-        maxRateMmHr: 80,
-        minEchoDbz: 15,
-        maxConvectiveWeight: 0.85,
-        trendMinFactor: 0.70,
-        trendMaxFactor: 1.30
-      };
+      // Localized Z-R calibration profiles (Taiwan / East Asia subtropical bias-aware)
+      function getLocalizedZRConfig(lat, month1to12, elevationM) {
+        const absLat = Math.abs(lat);
+        const isWarmSeason = month1to12 >= 5 && month1to12 <= 10;
+        const isHighland = elevationM >= 800;
+
+        // Default subtropical stratiform / convective baseline
+        let stratZ = 220;
+        let convZ = 140; // Less aggressive than raw 55 to curb false torrential spikes
+        let expB = 1.55;
+        let minEchoDbz = 18;
+        let maxConvWeight = 0.65;
+
+        if (absLat <= 30 && isWarmSeason) {
+          // Convective / afternoon thunderstorm regime: moderate Z-R tuning
+          stratZ = 250;
+          convZ = 165;
+          expB = 1.50;
+          minEchoDbz = 20;
+          maxConvWeight = 0.72;
+        } else if (!isWarmSeason) {
+          // Frontal / NE monsoon / drizzle regime
+          stratZ = 210;
+          convZ = 135;
+          expB = 1.55;
+          minEchoDbz = 16;
+          maxConvWeight = 0.45;
+        }
+
+        if (isHighland) {
+          // Orographic clutter & beam overshoot adjustment
+          stratZ *= 1.15;
+          convZ *= 1.15;
+          minEchoDbz += 2;
+          maxConvWeight *= 0.75;
+        }
+
+        return {
+          stratiformZ: stratZ,
+          convectiveZ: convZ,
+          exponent: expB,
+          minEchoDbz: minEchoDbz,
+          maxConvectiveWeight: maxConvWeight,
+          maxRateMmHr: 80,
+          trendMinFactor: 0.75,
+          trendMaxFactor: 1.22
+        };
+      }
 
       function dbzToLinearZ(dbz) {
         return Math.pow(10, dbz / 10);
       }
 
-      function dbzToEstRainMmHr(dbz, convectiveWeight) {
-        if (!Number.isFinite(dbz) || dbz < RAIN_ESTIMATION.minEchoDbz) return 0;
+      function dbzToEstRainMmHr(dbz, convectiveWeight, zrCfg) {
+        const cfg = zrCfg || getLocalizedZRConfig(25, new Date().getMonth() + 1, 0);
+        if (!Number.isFinite(dbz) || dbz < cfg.minEchoDbz) return 0;
         const z = dbzToLinearZ(dbz);
-        const stratiform = Math.pow(z / RAIN_ESTIMATION.stratiformZ, 1 / RAIN_ESTIMATION.exponent);
-        const convective = Math.pow(z / RAIN_ESTIMATION.convectiveZ, 1 / RAIN_ESTIMATION.exponent);
-        const w = Number.isFinite(convectiveWeight) ? Math.max(0, Math.min(RAIN_ESTIMATION.maxConvectiveWeight, convectiveWeight)) : 0;
-        return Math.min(RAIN_ESTIMATION.maxRateMmHr, stratiform * (1 - w) + convective * w);
+        const stratiform = Math.pow(z / cfg.stratiformZ, 1 / cfg.exponent);
+        const convective = Math.pow(z / cfg.convectiveZ, 1 / cfg.exponent);
+        const w = Number.isFinite(convectiveWeight) ? clamp(convectiveWeight, 0, cfg.maxConvectiveWeight) : 0;
+        return Math.min(cfg.maxRateMmHr, stratiform * (1 - w) + convective * w);
       }
 
-      function summarizeRadarPatch(dbzValues) {
+      function percentile(sortedArr, p) {
+        if (!sortedArr.length) return 0;
+        const idx = (sortedArr.length - 1) * p;
+        const lo = Math.floor(idx);
+        const hi = Math.ceil(idx);
+        if (lo === hi) return sortedArr[lo];
+        return sortedArr[lo] * (hi - idx) + sortedArr[hi] * (idx - lo);
+      }
+
+      function summarizeRadarPatch(dbzValues, zrCfg) {
+        const cfg = zrCfg || getLocalizedZRConfig(25, new Date().getMonth() + 1, 0);
         if (!dbzValues || !dbzValues.length) return null;
-        const valid = dbzValues.filter(function (v) { return Number.isFinite(v); });
+        const valid = [];
+        let sumDbz = 0, strongCount = 0, veryStrongCount = 0;
+        for (let i = 0; i < dbzValues.length; i++) {
+          const v = dbzValues[i];
+          if (!Number.isFinite(v)) continue;
+          valid.push(v);
+          sumDbz += v;
+          if (v >= 35) strongCount++;
+          if (v >= 45) veryStrongCount++;
+        }
         if (!valid.length) return null;
-        let maxDbz = 0, sumDbz = 0, strongCount = 0, veryStrongCount = 0;
-        let sumRainStrat = 0, sumRainConv = 0;
-        valid.forEach(function (dbz) {
-          maxDbz = Math.max(maxDbz, dbz);
-          sumDbz += dbz;
-          if (dbz >= 35) strongCount++;
-          if (dbz >= 45) veryStrongCount++;
-          if (dbz >= RAIN_ESTIMATION.minEchoDbz) {
-            const z = dbzToLinearZ(dbz);
-            sumRainStrat += Math.pow(z / RAIN_ESTIMATION.stratiformZ, 1 / RAIN_ESTIMATION.exponent);
-            sumRainConv += Math.pow(z / RAIN_ESTIMATION.convectiveZ, 1 / RAIN_ESTIMATION.exponent);
-          }
-        });
+        valid.sort(function (a, b) { return a - b; });
+
         const meanDbz = sumDbz / valid.length;
+        const p80Dbz = percentile(valid, 0.80);
+        const maxDbz = valid[valid.length - 1];
+        // Suppress isolated 1-2 pixel high-dBZ noise spikes
+        const robustPeakDbz = valid.length >= 9 ? p80Dbz : Math.min(maxDbz, p80Dbz + 3);
         const strongFraction = strongCount / valid.length;
         const veryStrongFraction = veryStrongCount / valid.length;
-        const peakContrast = Math.max(0, maxDbz - meanDbz);
-        // Spatial texture only: temporal echo growth is handled separately.
-        const rawConvectiveWeight = 0.55 * Math.min(1, peakContrast / 22)
-          + 0.30 * Math.min(1, strongFraction / 0.30)
-          + 0.15 * Math.min(1, veryStrongFraction / 0.12);
-        // Limited sample coverage reduces confidence in the local echo classification.
-        const convectiveWeight = Math.max(0, Math.min(RAIN_ESTIMATION.maxConvectiveWeight,
-          rawConvectiveWeight * (valid.length / 25)));
-        const meanStrat = sumRainStrat / valid.length;
-        const meanConv = sumRainConv / valid.length;
+        const validFraction = valid.length / dbzValues.length;
+
+        // Require areal persistence for convective weighting
+        const peakContrast = Math.max(0, robustPeakDbz - meanDbz);
+        const rawConvectiveWeight =
+          0.40 * Math.min(1, peakContrast / 20) +
+          0.40 * Math.min(1, strongFraction / 0.35) +
+          0.20 * Math.min(1, veryStrongFraction / 0.15);
+
+        const coverageConf = clamp(validFraction * (valid.length >= 20 ? 1 : valid.length / 20), 0.1, 1);
+        const convectiveWeight = clamp(
+          rawConvectiveWeight * coverageConf,
+          0,
+          cfg.maxConvectiveWeight
+        );
+
+        let sumStrat = 0, sumConv = 0;
+        for (let i = 0; i < valid.length; i++) {
+          const d = valid[i];
+          if (d >= cfg.minEchoDbz) {
+            const z = dbzToLinearZ(d);
+            sumStrat += Math.pow(z / cfg.stratiformZ, 1 / cfg.exponent);
+            sumConv += Math.pow(z / cfg.convectiveZ, 1 / cfg.exponent);
+          }
+        }
+        const meanStrat = sumStrat / valid.length;
+        const meanConv = sumConv / valid.length;
+
         return {
           maxDbz: maxDbz,
+          robustPeakDbz: robustPeakDbz,
           meanDbz: meanDbz,
           strongFraction: strongFraction,
-          validFraction: valid.length / dbzValues.length,
+          validFraction: validFraction,
+          confidence: coverageConf,
           convectiveWeight: convectiveWeight,
-          meanRainMmHr: Math.min(RAIN_ESTIMATION.maxRateMmHr, meanStrat * (1 - convectiveWeight) + meanConv * convectiveWeight),
-          peakRainMmHr: dbzToEstRainMmHr(maxDbz, convectiveWeight)
+          meanRainMmHr: Math.min(cfg.maxRateMmHr, meanStrat * (1 - convectiveWeight) + meanConv * convectiveWeight),
+          peakRainMmHr: dbzToEstRainMmHr(robustPeakDbz, convectiveWeight, cfg)
         };
       }
 
@@ -487,11 +563,32 @@
         return { x: x, y: y };
       }
 
-      function loadTileDbzGrid(tileUrl) {
+      function makeTileCacheKey(frameTime, zoom, tx, ty) {
+        return String(frameTime || "na") + ":" + zoom + ":" + tx + ":" + ty + ":2:1_0";
+      }
+
+      function loadTileDbzGrid(tileUrl, cacheKey) {
+        if (cacheKey && TILE_GRID_CACHE.has(cacheKey)) {
+          const cached = TILE_GRID_CACHE.get(cacheKey);
+          TILE_GRID_CACHE.delete(cacheKey);
+          TILE_GRID_CACHE.set(cacheKey, cached);
+          return Promise.resolve(cached);
+        }
         return new Promise(function (resolve, reject) {
           const image = new Image();
           image.crossOrigin = "Anonymous";
+          let settled = false;
+          const timeoutId = setTimeout(function () {
+            if (settled) return;
+            settled = true;
+            image.src = "";
+            reject(new Error("Radar tile timeout"));
+          }, 12000);
+
           image.onload = function () {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeoutId);
             const canvas = document.createElement("canvas");
             canvas.width = 256;
             canvas.height = 256;
@@ -499,52 +596,71 @@
             ctx.drawImage(image, 0, 0);
             const imgData = ctx.getImageData(0, 0, 256, 256).data;
             const grid = new Uint8Array(256 * 256);
-            for (let i = 0; i < 256 * 256; i++) {
-              const idx = i * 4;
-              grid[i] = rgbToDbz(imgData[idx], imgData[idx + 1], imgData[idx + 2], imgData[idx + 3]);
+            for (let i = 0, p = 0; i < 256 * 256; i++, p += 4) {
+              grid[i] = rgbToDbz(imgData[p], imgData[p + 1], imgData[p + 2], imgData[p + 3]);
+            }
+            if (cacheKey) {
+              if (TILE_GRID_CACHE.size >= TILE_GRID_CACHE_LIMIT) {
+                const oldestKey = TILE_GRID_CACHE.keys().next().value;
+                TILE_GRID_CACHE.delete(oldestKey);
+              }
+              TILE_GRID_CACHE.set(cacheKey, grid);
             }
             resolve(grid);
           };
-          let settled = false;
-          const timeoutId = setTimeout(function () {
-            if (!settled) {
-              settled = true;
-              image.src = "";
-              reject(new Error("Radar tile timeout"));
-            }
-          }, 12000);
+
           image.onerror = function () {
             if (settled) return;
             settled = true;
             clearTimeout(timeoutId);
             reject(new Error("Radar tile load error"));
           };
-          const originalOnload = image.onload;
-          image.onload = function () {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timeoutId);
-            originalOnload();
-          };
+
           image.src = tileUrl;
         });
       }
 
-      async function loadRadarMosaic(host, framePath, zoom, centerTileX, centerTileY, pxCenter, pyCenter) {
+      // Background prefetch for neighboring tiles so subsequent refreshes/tracking are fast & complete
+      function prefetchNeighborTiles(host, frame, zoom, centerTileX, centerTileY) {
+        const worldTiles = Math.pow(2, zoom);
+        const offsets = [
+          [-1, -1], [0, -1], [1, -1],
+          [-1, 0],  [1, 0],
+          [-1, 1],  [0, 1],  [1, 1]
+        ];
+        for (let i = 0; i < offsets.length; i++) {
+          const ty = centerTileY + offsets[i][1];
+          if (ty < 0 || ty >= worldTiles) continue;
+          const tx = ((centerTileX + offsets[i][0]) % worldTiles + worldTiles) % worldTiles;
+          const key = makeTileCacheKey(frame.time, zoom, tx, ty);
+          if (TILE_GRID_CACHE.has(key) || PREFETCH_INFLIGHT.has(key)) continue;
+          const url = host + frame.path + "/256/" + zoom + "/" + tx + "/" + ty + "/2/1_0.png";
+          PREFETCH_INFLIGHT.add(key);
+          loadTileDbzGrid(url, key).catch(function () {}).finally(function () {
+            PREFETCH_INFLIGHT.delete(key);
+          });
+        }
+      }
+
+      async function loadRadarMosaic(host, frame, zoom, centerTileX, centerTileY, pxCenter, pyCenter, full3x3) {
         const size = 768;
         const mosaic = new Uint8Array(size * size);
         const coverage = new Uint8Array(size * size);
         const jobs = [];
-        const xOffsets = pxCenter < 64 ? [-1, 0] : (pxCenter > 192 ? [0, 1] : [0]);
-        const yOffsets = pyCenter < 64 ? [-1, 0] : (pyCenter > 192 ? [0, 1] : [0]);
+        const xOffsets = full3x3 ? [-1, 0, 1] : (pxCenter < 64 ? [-1, 0] : (pxCenter > 192 ? [0, 1] : [0]));
+        const yOffsets = full3x3 ? [-1, 0, 1] : (pyCenter < 64 ? [-1, 0] : (pyCenter > 192 ? [0, 1] : [0]));
+        const worldTiles = Math.pow(2, zoom);
+
         for (let yi = 0; yi < yOffsets.length; yi++) {
           for (let xi = 0; xi < xOffsets.length; xi++) {
             const ox = xOffsets[xi];
             const oy = yOffsets[yi];
-            const tx = centerTileX + ox;
             const ty = centerTileY + oy;
-            const url = host + framePath + "/256/" + zoom + "/" + tx + "/" + ty + "/2/1_0.png";
-            jobs.push(loadTileDbzGrid(url).then(function (grid) {
+            if (ty < 0 || ty >= worldTiles) continue;
+            const tx = ((centerTileX + ox) % worldTiles + worldTiles) % worldTiles;
+            const key = makeTileCacheKey(frame.time, zoom, tx, ty);
+            const url = host + frame.path + "/256/" + zoom + "/" + tx + "/" + ty + "/2/1_0.png";
+            jobs.push(loadTileDbzGrid(url, key).then(function (grid) {
               return { ox: ox, oy: oy, grid: grid };
             }).catch(function () {
               return { ox: ox, oy: oy, grid: null };
@@ -553,8 +669,9 @@
         }
         const tiles = await Promise.all(jobs);
         let loaded = 0;
-        tiles.forEach(function (tile) {
-          if (!tile.grid) return;
+        for (let i = 0; i < tiles.length; i++) {
+          const tile = tiles[i];
+          if (!tile.grid) continue;
           loaded++;
           const x0 = (tile.ox + 1) * 256;
           const y0 = (tile.oy + 1) * 256;
@@ -563,13 +680,16 @@
             mosaic.set(tile.grid.subarray(y * 256, (y + 1) * 256), dest);
             coverage.fill(1, dest, dest + 256);
           }
-        });
-        return { grid: mosaic, coverage: coverage, size: size, loadedTiles: loaded };
+        }
+        return {
+          grid: mosaic,
+          coverage: coverage,
+          size: size,
+          loadedTiles: loaded,
+          expectedTiles: jobs.length || 1
+        };
       }
 
-      // Multi-patch normalized cross-correlation (NCC) tracking.
-      // It estimates local echo displacement from several small radar patches,
-      // then combines consistent vectors with a component-wise median.
       function estimateCloudMotion(prevGrid, currGrid, pxCenter, pyCenter, kmPerPixel, dtMinutes, prevCoverage, currCoverage) {
         if (!prevGrid || !currGrid || dtMinutes <= 0) return null;
 
@@ -595,10 +715,10 @@
                 if (currCoverage && !currCoverage[index]) continue;
                 const value = currGrid[index];
                 samples.push({ x: x, y: y, value: value });
-                if (value >= 15) activePixels++;
+                if (value >= 18) activePixels++;
               }
             }
-            if (activePixels < 4 || samples.length < 24) continue;
+            if (activePixels < 5 || samples.length < 24) continue;
 
             let bestDx = 0, bestDy = 0, bestCorr = -1, zeroCorr = -1;
             for (let sdy = -maxShiftPx; sdy <= maxShiftPx; sdy++) {
@@ -624,7 +744,7 @@
                 const covariance = sumAB - (sumA * sumB / count);
                 const varianceA = sumAA - (sumA * sumA / count);
                 const varianceB = sumBB - (sumB * sumB / count);
-                if (varianceA < 80 || varianceB < 80) continue;
+                if (varianceA < 100 || varianceB < 100) continue;
                 const corr = covariance / Math.sqrt(varianceA * varianceB);
                 if (!Number.isFinite(corr)) continue;
                 if (sdx === 0 && sdy === 0) zeroCorr = corr;
@@ -636,7 +756,7 @@
               }
             }
 
-            if (bestCorr >= 0.35 && (bestCorr - zeroCorr >= 0.015 || (bestDx === 0 && bestDy === 0))) {
+            if (bestCorr >= 0.38 && (bestCorr - zeroCorr >= 0.02 || (bestDx === 0 && bestDy === 0))) {
               patchVectors.push({ dx: bestDx, dy: bestDy, corr: bestCorr, active: activePixels });
             }
           }
@@ -648,12 +768,9 @@
           const mid = Math.floor(sorted.length / 2);
           return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
         };
-        let bestDx = median(patchVectors.map(function (v) { return v.dx; }));
-        let bestDy = median(patchVectors.map(function (v) { return v.dy; }));
-        bestDx = Math.round(bestDx);
-        bestDy = Math.round(bestDy);
+        let bestDx = Math.round(median(patchVectors.map(function (v) { return v.dx; })));
+        let bestDy = Math.round(median(patchVectors.map(function (v) { return v.dy; })));
 
-        // Reject isolated patch matches that disagree strongly with the consensus.
         const consistent = patchVectors.filter(function (v) {
           return Math.hypot(v.dx - bestDx, v.dy - bestDy) <= 6;
         });
@@ -682,13 +799,13 @@
         };
       }
 
-      async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindSpdMs) {
+      async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindSpdMs, elevationM) {
         try {
+          const zrCfg = getLocalizedZRConfig(lat, new Date().getMonth() + 1, elevationM || 0);
           const meta = await fetchJsonWithTimeout("https://api.rainviewer.com/public/weather-maps.json", 10000);
           const pastFrames = (meta.radar && Array.isArray(meta.radar.past)) ? meta.radar.past : [];
           if (!pastFrames.length) throw new Error("No radar frames");
 
-          const latestFrame = pastFrames[pastFrames.length - 1];
           const frameIndexes = [pastFrames.length - 1, pastFrames.length - 3, pastFrames.length - 5]
             .filter(function (idx, i, arr) { return idx >= 0 && arr.indexOf(idx) === i; });
           const frames = frameIndexes.map(function (idx) { return pastFrames[idx]; });
@@ -699,13 +816,18 @@
           const tileY = Math.floor(tileFloat.y);
           const pxCenter = Math.floor((tileFloat.x - tileX) * 256);
           const pyCenter = Math.floor((tileFloat.y - tileY) * 256);
-          const mosaics = await Promise.all(frames.map(function (frame) {
-            return loadRadarMosaic(host, frame.path, zoom, tileX, tileY, pxCenter, pyCenter);
+
+          // Prefetch surrounding 3x3 ring in background for accuracy & speed
+          prefetchNeighborTiles(host, frames[0], zoom, tileX, tileY);
+
+          const mosaics = await Promise.all(frames.map(function (frame, idx) {
+            return loadRadarMosaic(host, frame, zoom, tileX, tileY, pxCenter, pyCenter, idx === 0);
           }));
           const currMosaic = mosaics[0];
           const currGrid = currMosaic.grid;
           const currCoverage = currMosaic.coverage;
           const gridSize = currMosaic.size;
+          const mosaicConfidence = clamp(currMosaic.loadedTiles / currMosaic.expectedTiles, 0.25, 1);
           const centerX = 256 + pxCenter;
           const centerY = 256 + pyCenter;
           const kmPerPixel = (40075.016686 * Math.cos((lat * Math.PI) / 180)) / (256 * Math.pow(2, zoom));
@@ -727,88 +849,90 @@
               }
             }
             if (!expectedCount || values.length / expectedCount < 0.8) return null;
-            const stats = summarizeRadarPatch(values);
+            const stats = summarizeRadarPatch(values, zrCfg);
             if (!stats) return null;
             stats.validFraction = values.length / expectedCount;
             return stats;
           }
 
-          function sampleMaxDbzAtOffsetKm(distKm, bearingDeg, radiusPx) {
+          function sampleRobustDbzAtOffsetKm(distKm, bearingDeg, radiusPx) {
             const stats = sampleRadarPatchAtOffsetKm(distKm, bearingDeg, radiusPx);
-            return stats ? stats.maxDbz : null;
+            return stats ? stats.robustPeakDbz : null;
           }
 
           const overheadStats = sampleRadarPatchAtOffsetKm(0, 0, 2);
-          const overheadDbz = overheadStats ? overheadStats.maxDbz : null;
+          const overheadDbz = overheadStats ? overheadStats.robustPeakDbz : null;
           if (overheadDbz === null) {
-            return { summary: "雷達資料覆蓋不足", hasThreat: false, overheadDbz: null, incomingDbz: null, etaMin: null, unavailable: true };
+            return { summary: "雷達資料覆蓋不足", hasThreat: false, overheadDbz: null, incomingDbz: null, etaMin: null, unavailable: true, confidence: 0 };
           }
 
-          // Compare the same local patch in the oldest available frame to estimate
-          // short-term echo growth/decay independently of spatial precipitation type.
+          // Echo trend using multi-frame median difference & damped factor
           let echoTrendFactor = 1;
+          let trendConfidence = 0.4;
           if (mosaics.length >= 2) {
             const oldGrid = mosaics[mosaics.length - 1].grid;
             const oldCoverage = mosaics[mosaics.length - 1].coverage;
             const oldValues = [];
-            for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
-              const x = centerX + ox, y = centerY + oy;
-              if (x >= 0 && x < gridSize && y >= 0 && y < gridSize) {
-                const idx = y * gridSize + x;
-                if (oldCoverage[idx]) oldValues.push(oldGrid[idx]);
+            for (let oy = -2; oy <= 2; oy++) {
+              for (let ox = -2; ox <= 2; ox++) {
+                const x = centerX + ox, y = centerY + oy;
+                if (x >= 0 && x < gridSize && y >= 0 && y < gridSize) {
+                  const idx = y * gridSize + x;
+                  if (oldCoverage[idx]) oldValues.push(oldGrid[idx]);
+                }
               }
             }
-            const oldStats = summarizeRadarPatch(oldValues);
+            const oldStats = summarizeRadarPatch(oldValues, zrCfg);
             const frameMinutes = (frames[0].time && frames[frames.length - 1].time)
               ? Math.max(1, (frames[0].time - frames[frames.length - 1].time) / 60) : 10;
-            if (oldStats && overheadStats && frameMinutes > 0) {
+            if (oldStats && overheadStats && frameMinutes > 0 && oldStats.validFraction >= 0.8) {
               const delta = overheadStats.meanDbz - oldStats.meanDbz;
-              echoTrendFactor = Math.max(RAIN_ESTIMATION.trendMinFactor,
-                Math.min(RAIN_ESTIMATION.trendMaxFactor, 1 + delta / 35 * Math.min(1, 10 / frameMinutes)));
+              echoTrendFactor = clamp(1 + delta / 50 * Math.min(1, 10 / frameMinutes), zrCfg.trendMinFactor, zrCfg.trendMaxFactor);
+              trendConfidence = clamp(oldStats.validFraction * mosaicConfidence, 0.25, 1);
             }
           }
 
-          // Track two consecutive intervals. A component-wise median suppresses one-frame jumps.
           const motionVectors = [];
+          let motionConfidenceSum = 0;
           for (let i = 0; i < mosaics.length - 1; i++) {
             const newer = frames[i], older = frames[i + 1];
             const dt = (newer.time && older.time) ? (newer.time - older.time) / 60 : 0;
             if (!(dt > 0)) continue;
             const m = estimateCloudMotion(mosaics[i + 1].grid, mosaics[i].grid, centerX, centerY, kmPerPixel, dt, mosaics[i + 1].coverage, mosaics[i].coverage);
-            if (!m || m.isStationary || m.fromBearingDeg === null || !Number.isFinite(m.speedMs) || m.speedMs < 0.5 || m.speedMs > 40 || m.confidence < 0.35) continue;
+            if (!m || m.isStationary || m.fromBearingDeg === null || !Number.isFinite(m.speedMs) || m.speedMs < 0.5 || m.speedMs > 40 || m.confidence < 0.38) continue;
             const toward = (m.fromBearingDeg + 180) % 360;
             const r = toward * Math.PI / 180;
-            motionVectors.push({ u: m.speedMs * Math.sin(r), v: m.speedMs * Math.cos(r), speed: m.speedMs, bearing: m.fromBearingDeg });
+            const w = clamp((m.confidence - 0.32) * Math.min(1, m.vectorCount / 4), 0.1, 1);
+            motionVectors.push({ u: m.speedMs * Math.sin(r), v: m.speedMs * Math.cos(r), w: w });
+            motionConfidenceSum += w;
           }
 
           const modelToRad = ((fallbackWindDeg + 180) % 360) * Math.PI / 180;
           const modelU = fallbackWindSpdMs * Math.sin(modelToRad);
           const modelV = fallbackWindSpdMs * Math.cos(modelToRad);
           let radarU = modelU, radarV = modelV;
+          let motionConfidence = 0;
           if (motionVectors.length) {
             const sortedU = motionVectors.map(function (m) { return m.u; }).sort(function (a, b) { return a - b; });
             const sortedV = motionVectors.map(function (m) { return m.v; }).sort(function (a, b) { return a - b; });
             radarU = sortedU[Math.floor(sortedU.length / 2)];
             radarV = sortedV[Math.floor(sortedV.length / 2)];
+            motionConfidence = clamp((motionConfidenceSum / motionVectors.length) * mosaicConfidence, 0.15, 0.95);
           }
-          let motionU = modelU, motionV = modelV;
-          if (motionVectors.length) {
-            motionU = radarU * 0.7 + modelU * 0.3;
-            motionV = radarV * 0.7 + modelV * 0.3;
-          }
+
+          const radarMotionWeight = motionVectors.length ? clamp(0.45 + 0.40 * motionConfidence, 0.45, 0.85) : 0;
+          const motionU = radarU * radarMotionWeight + modelU * (1 - radarMotionWeight);
+          const motionV = radarV * radarMotionWeight + modelV * (1 - radarMotionWeight);
           let effectiveSpeedMs = Math.hypot(motionU, motionV);
           if (!Number.isFinite(effectiveSpeedMs) || effectiveSpeedMs < 1) effectiveSpeedMs = 1;
           const towardBearingDeg = (Math.atan2(motionU, motionV) * 180 / Math.PI + 360) % 360;
           const scanBearingDeg = (towardBearingDeg + 180) % 360;
-          const motionTag = "";
 
-          // Back-track the fixed forecast point through the observed motion vector.
-          // Each 10-minute lead samples the corresponding upstream 5x5 radar patch
-          // from the latest mosaic, yielding a local Lagrangian echo projection.
+          // Fine-grained 5-minute Lagrangian advection (18 steps = 90 min), averaged into 9 x 10-min slots
           function buildAdvectedStats() {
-            const forecasts = [];
-            for (let slot = 0; slot < 9; slot++) {
-              const leadMinutes = slot * 10 + 5;
+            const slotBuckets = Array.from({ length: 9 }, function () { return []; });
+            for (let step = 0; step < 18; step++) {
+              const leadMinutes = step * 5 + 2.5;
               const travelSeconds = leadMinutes * 60;
               const sampleX = Math.round(centerX - (motionU * travelSeconds / 1000) / kmPerPixel);
               const sampleY = Math.round(centerY + (motionV * travelSeconds / 1000) / kmPerPixel);
@@ -823,13 +947,28 @@
                   if (currCoverage[index]) values.push(currGrid[index]);
                 }
               }
-              if (!expected || values.length / expected < 0.8) {
-                forecasts.push(null);
-              } else {
-                forecasts.push(summarizeRadarPatch(values));
-              }
+              if (!expected || values.length / expected < 0.8) continue;
+              const st = summarizeRadarPatch(values, zrCfg);
+              if (!st) continue;
+              const motionDecay = Math.exp(-leadMinutes / (110 * (0.5 + 0.5 * (motionConfidence || 0.35))));
+              st.confidence = clamp(st.validFraction * mosaicConfidence * motionDecay, 0.08, 1);
+              slotBuckets[Math.floor(step / 2)].push(st);
             }
-            return forecasts;
+
+            return slotBuckets.map(function (bucket) {
+              if (!bucket.length) return null;
+              let rainSum = 0, confSum = 0, wSum = 0;
+              for (let i = 0; i < bucket.length; i++) {
+                const w = bucket[i].confidence;
+                rainSum += bucket[i].meanRainMmHr * w;
+                confSum += bucket[i].confidence;
+                wSum += w;
+              }
+              return {
+                meanRainMmHr: wSum > 0 ? rainSum / wSum : bucket[0].meanRainMmHr,
+                confidence: confSum / bucket.length
+              };
+            });
           }
           const advectedStats = buildAdvectedStats();
 
@@ -838,31 +977,36 @@
           for (let dKm = 4; dKm <= 32; dKm += 2) {
             let maxAtDist = 0;
             for (let a = 0; a < scanAngles.length; a++) {
-              const val = sampleMaxDbzAtOffsetKm(dKm, scanAngles[a], 2);
+              const val = sampleRobustDbzAtOffsetKm(dKm, scanAngles[a], 2);
               if (val === null) {
-                return { summary: "雷達掃描範圍資料不完整", hasThreat: false, overheadDbz: overheadDbz, incomingDbz: null, etaMin: null, unavailable: true };
+                return { summary: "雷達掃描範圍資料不完整", hasThreat: false, overheadDbz: overheadDbz, incomingDbz: null, etaMin: null, unavailable: true, confidence: 0, zrCfg: zrCfg };
               }
               if (val > maxAtDist) maxAtDist = val;
             }
-            if (maxAtDist >= 25) { nearestCellDist = dKm; nearestCellDbz = maxAtDist; break; }
+            if (maxAtDist >= 30) { nearestCellDist = dKm; nearestCellDbz = maxAtDist; break; }
           }
 
-          if (overheadDbz >= 35) return { summary: "雷達回波: " + overheadDbz + " dBZ，頭頂正有強對流降水回波" + motionTag, hasThreat: true, overheadDbz: overheadDbz, incomingDbz: overheadDbz, overheadStats: overheadStats, incomingStats: overheadStats, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: 0 };
-          if (overheadDbz >= 15) {
-            if (nearestCellDist !== null && nearestCellDbz > overheadDbz + 6) {
+          const baseConfidence = clamp(overheadStats.confidence * (0.7 + 0.3 * trendConfidence), 0.2, 1);
+          const displayPeak = Math.round(overheadStats.maxDbz);
+
+          if (overheadDbz >= 42 && overheadStats.strongFraction >= 0.35) {
+            return { summary: "雷達回波: " + displayPeak + " dBZ，頭頂正有強對流降水回波", hasThreat: true, overheadDbz: overheadDbz, incomingDbz: overheadDbz, overheadStats: overheadStats, incomingStats: overheadStats, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: 0, confidence: baseConfidence, zrCfg: zrCfg };
+          }
+          if (overheadDbz >= zrCfg.minEchoDbz) {
+            if (nearestCellDist !== null && nearestCellDbz > overheadDbz + 8) {
               const etaMin = Math.max(3, Math.round(nearestCellDist * 1000 / effectiveSpeedMs / 60));
-              return { summary: "雷達回波: " + overheadDbz + " dBZ，上游 " + nearestCellDist + "km 較強回波(" + nearestCellDbz + " dBZ)預計約 " + etaMin + " 分鐘後移入" + motionTag, hasThreat: nearestCellDbz >= 30, overheadDbz: overheadDbz, incomingDbz: nearestCellDbz, overheadStats: overheadStats, incomingStats: sampleRadarPatchAtOffsetKm(nearestCellDist, scanBearingDeg, 2), advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: etaMin };
+              return { summary: "雷達回波: " + displayPeak + " dBZ，上游 " + nearestCellDist + "km 較強回波(" + Math.round(nearestCellDbz) + " dBZ)預計約 " + etaMin + " 分鐘後移入", hasThreat: nearestCellDbz >= 36, overheadDbz: overheadDbz, incomingDbz: nearestCellDbz, overheadStats: overheadStats, incomingStats: sampleRadarPatchAtOffsetKm(nearestCellDist, scanBearingDeg, 2), advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: etaMin, confidence: baseConfidence, zrCfg: zrCfg };
             }
-            return { summary: "雷達回波: " + overheadDbz + " dBZ，周邊有弱降水回波" + motionTag, hasThreat: overheadDbz >= 25, overheadDbz: overheadDbz, incomingDbz: overheadDbz, overheadStats: overheadStats, incomingStats: overheadStats, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: 0 };
+            return { summary: "雷達回波: " + displayPeak + " dBZ，周邊有降水回波", hasThreat: overheadDbz >= 35 && overheadStats.strongFraction >= 0.25, overheadDbz: overheadDbz, incomingDbz: overheadDbz, overheadStats: overheadStats, incomingStats: overheadStats, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: 0, confidence: baseConfidence, zrCfg: zrCfg };
           }
           if (nearestCellDist !== null) {
             const etaMin = Math.max(4, Math.round(nearestCellDist * 1000 / effectiveSpeedMs / 60));
-            return { summary: "雷達回波: 0 dBZ，上游 " + nearestCellDist + "km 有回波(" + nearestCellDbz + " dBZ)預計約 " + etaMin + " 分鐘後逼近" + motionTag, hasThreat: nearestCellDbz >= 28 && etaMin <= 65, overheadDbz: 0, incomingDbz: nearestCellDbz, overheadStats: overheadStats, incomingStats: sampleRadarPatchAtOffsetKm(nearestCellDist, scanBearingDeg, 2), advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: etaMin };
+            return { summary: "雷達回波: 0 dBZ，上游 " + nearestCellDist + "km 有回波(" + Math.round(nearestCellDbz) + " dBZ)預計約 " + etaMin + " 分鐘後逼近", hasThreat: nearestCellDbz >= 36 && etaMin <= 50, overheadDbz: 0, incomingDbz: nearestCellDbz, overheadStats: overheadStats, incomingStats: sampleRadarPatchAtOffsetKm(nearestCellDist, scanBearingDeg, 2), advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: etaMin, confidence: baseConfidence * 0.85, zrCfg: zrCfg };
           }
-          return { summary: "雷達回波: 0 dBZ，上游及周邊無明顯降水回波", hasThreat: false, overheadDbz: 0, incomingDbz: 0, overheadStats: overheadStats, incomingStats: null, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: null };
+          return { summary: "雷達回波: 0 dBZ，上游及周邊無明顯降水回波", hasThreat: false, overheadDbz: 0, incomingDbz: 0, overheadStats: overheadStats, incomingStats: null, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: null, confidence: baseConfidence, zrCfg: zrCfg };
         } catch (e) {
           console.warn("Radar analysis skipped:", e);
-          return { summary: "雷達資料暫時無法取得（不代表無降雨）", hasThreat: false, overheadDbz: null, incomingDbz: null, etaMin: null, unavailable: true };
+          return { summary: "雷達資料暫時無法取得（不代表無降雨）", hasThreat: false, overheadDbz: null, incomingDbz: null, etaMin: null, unavailable: true, confidence: 0 };
         }
       }
 
@@ -891,24 +1035,10 @@
       function buildSamplingGrid(centerLat, centerLon) {
         return SAMPLING_OFFSETS.map(function (item, idx) {
           if (item.ringKm === 0) {
-            return {
-              id: idx,
-              ringKm: 0,
-              dirName: item.dirName,
-              bearingDeg: 0,
-              lat: centerLat,
-              lon: centerLon
-            };
+            return { id: idx, ringKm: 0, dirName: item.dirName, bearingDeg: 0, lat: centerLat, lon: centerLon };
           }
           const pt = destinationPoint(centerLat, centerLon, item.ringKm, item.bearingDeg);
-          return {
-            id: idx,
-            ringKm: item.ringKm,
-            dirName: item.dirName,
-            bearingDeg: item.bearingDeg,
-            lat: pt.lat,
-            lon: pt.lon
-          };
+          return { id: idx, ringKm: item.ringKm, dirName: item.dirName, bearingDeg: item.bearingDeg, lat: pt.lat, lon: pt.lon };
         });
       }
 
@@ -950,31 +1080,65 @@
       }
 
       function formatTaiwan12Hour(hour24) {
-        if (hour24 >= 0 && hour24 < 5) {
-          const h12 = hour24 === 0 ? 12 : hour24;
-          return "凌晨" + h12 + "時";
-        }
-        if (hour24 >= 5 && hour24 < 12) {
-          return "上午" + hour24 + "時";
-        }
-        if (hour24 === 12) {
-          return "中午12時";
-        }
-        if (hour24 >= 13 && hour24 < 18) {
-          return "下午" + (hour24 - 12) + "時";
-        }
+        if (hour24 >= 0 && hour24 < 5) return "凌晨" + (hour24 === 0 ? 12 : hour24) + "時";
+        if (hour24 >= 5 && hour24 < 12) return "上午" + hour24 + "時";
+        if (hour24 === 12) return "中午12時";
+        if (hour24 >= 13 && hour24 < 18) return "下午" + (hour24 - 12) + "時";
         return "晚上" + (hour24 - 12) + "時";
       }
 
       function formatHHMM24(dateObj) {
-        const hh = String(dateObj.getHours()).padStart(2, "0");
-        const mm = String(dateObj.getMinutes()).padStart(2, "0");
-        return hh + ":" + mm;
+        return String(dateObj.getHours()).padStart(2, "0") + ":" + String(dateObj.getMinutes()).padStart(2, "0");
       }
 
-      function calculateApparentTemp(tempC, rhPercent, windMs) {
-        const e = (rhPercent / 100) * 6.105 * Math.exp((17.27 * tempC) / (237.7 + tempC));
-        return tempC + 0.33 * e - 0.70 * windMs - 4.00;
+      function calcVaporPressureHpa(tempC, rhPercent, dewPointC) {
+        if (Number.isFinite(dewPointC)) {
+          return 6.112 * Math.exp((17.67 * dewPointC) / (dewPointC + 243.5));
+        }
+        return (clamp(rhPercent, 0, 100) / 100) * 6.105 * Math.exp((17.27 * tempC) / (237.7 + tempC));
+      }
+
+      function calculateAdvancedApparentTemp(tempC, rhPercent, windMs, dewPointC, solarWm2) {
+        const e = calcVaporPressureHpa(tempC, rhPercent, dewPointC);
+        const q = Number.isFinite(solarWm2) ? Math.max(0, solarWm2) : 0;
+        let at = tempC + 0.33 * e - 0.70 * windMs - 4.00 + (q > 0 ? 0.0034 * q - 0.000002 * q * q : 0);
+
+        if (tempC <= 10 && windMs > 1.3) {
+          const windKmh = windMs * 3.6;
+          const windChill = 13.12 + 0.6215 * tempC - 11.37 * Math.pow(windKmh, 0.16) + 0.3965 * tempC * Math.pow(windKmh, 0.16);
+          const blend = clamp((10 - tempC) / 5, 0, 1);
+          at = at * (1 - blend) + Math.min(at, windChill) * blend;
+        } else if (tempC >= 27 && rhPercent >= 40) {
+          const tempF = tempC * 9 / 5 + 32;
+          const rh = clamp(rhPercent, 0, 100);
+          const hiF = -42.379 + 2.04901523 * tempF + 10.14333127 * rh
+            - 0.22475541 * tempF * rh - 0.00683783 * tempF * tempF
+            - 0.05481717 * rh * rh + 0.00122874 * tempF * tempF * rh
+            + 0.00085282 * tempF * rh * rh - 0.00000199 * tempF * tempF * rh * rh;
+          const hiC = (hiF - 32) * 5 / 9;
+          const blend = clamp((tempC - 27) / 4, 0, 0.75);
+          at = at * (1 - blend) + Math.max(at, hiC) * blend;
+        }
+        return at;
+      }
+
+      function pm25ToUsAqi(pm25) {
+        if (!Number.isFinite(pm25) || pm25 < 0) return null;
+        const bp = [
+          [0.0, 12.0, 0, 50],
+          [12.1, 35.4, 51, 100],
+          [35.5, 55.4, 101, 150],
+          [55.5, 150.4, 151, 200],
+          [150.5, 250.4, 201, 300],
+          [250.5, 500.4, 301, 500]
+        ];
+        for (let i = 0; i < bp.length; i++) {
+          const cLow = bp[i][0], cHigh = bp[i][1], iLow = bp[i][2], iHigh = bp[i][3];
+          if (pm25 <= cHigh) {
+            return Math.round(((iHigh - iLow) / (cHigh - cLow)) * (pm25 - cLow) + iLow);
+          }
+        }
+        return 500;
       }
 
       function classifyAQI(aqi) {
@@ -988,36 +1152,20 @@
 
       function generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h, radarThreat) {
         const parts = [];
+        if (apparentTempInt <= 12) parts.push("體感寒冷，建議穿著厚羽絨衣、羊毛大衣並搭配圍巾保暖");
+        else if (apparentTempInt <= 16) parts.push("體感偏冷，建議採洋蔥式穿法，外搭防風夾克或厚針織外套");
+        else if (apparentTempInt <= 20) parts.push("體感微涼舒適，建議長袖上衣搭配薄外套或針織衫");
+        else if (apparentTempInt <= 25) parts.push("體感溫和宜人，穿著輕便長袖或短袖搭配薄外搭即可");
+        else if (apparentTempInt <= 29) parts.push("體感偏熱，建議穿著透氣短袖與輕薄長褲/短褲");
+        else parts.push("體感炎熱，建議穿著排汗涼感衣物並注意補充水分與防曬");
 
-        if (apparentTempInt <= 12) {
-          parts.push("體感寒冷，建議穿著厚羽絨衣、羊毛大衣並搭配圍巾保暖");
-        } else if (apparentTempInt <= 16) {
-          parts.push("體感偏冷，建議採洋蔥式穿法，外搭防風夾克或厚針織外套");
-        } else if (apparentTempInt <= 20) {
-          parts.push("體感微涼舒適，建議長袖上衣搭配薄外套或針織衫");
-        } else if (apparentTempInt <= 25) {
-          parts.push("體感溫和宜人，穿著輕便長袖或短袖搭配薄外搭即可");
-        } else if (apparentTempInt <= 29) {
-          parts.push("體感偏熱，建議穿著透氣短袖與輕薄長褲/短褲");
-        } else {
-          parts.push("體感炎熱，建議穿著排汗涼感衣物並注意補充水分與防曬");
-        }
+        if (windSpdInt >= 8) parts.push("目前風勢強勁，騎車或戶外活動務必加穿防風外層");
+        else if (windSpdInt >= 5) parts.push("現場有一定風勢，建議備妥薄風衣避免吹風著涼");
 
-        if (windSpdInt >= 8) {
-          parts.push("目前風勢強勁，騎車或戶外活動務必加穿防風外層");
-        } else if (windSpdInt >= 5) {
-          parts.push("現場有一定風勢，建議備妥薄風衣避免吹風著涼");
-        }
-
-        if (radarThreat) {
-          parts.push("雷達回波追蹤顯示降水系統正朝此處移動，出門請務必攜帶雨具");
-        } else if (hasRainSoon) {
-          parts.push("短時內有明顯降雨訊號，出門請務必攜帶雨具並穿著防滑防水鞋款");
-        } else if (maxPop24h >= 40) {
-          parts.push("未來 24 小時最高降雨機率達 " + maxPop24h + "%，建議隨身攜帶摺疊傘備用");
-        } else {
-          parts.push("近期降雨機率低，適合一般戶外行程");
-        }
+        if (radarThreat) parts.push("雷達回波追蹤顯示降水系統正朝此處移動，出門請務必攜帶雨具");
+        else if (hasRainSoon) parts.push("短時內有明顯降雨訊號，出門請務必攜帶雨具並穿著防滑防水鞋款");
+        else if (maxPop24h >= 40) parts.push("未來 24 小時最高降雨機率達 " + maxPop24h + "%，建議隨身攜帶摺疊傘備用");
+        else parts.push("近期降雨機率低，適合一般戶外行程");
 
         return parts.join("；") + "。";
       }
@@ -1027,8 +1175,7 @@
       }
 
       function buildApiEndpoint(subDomain, apiPath, paramsObj) {
-        const host = subDomain + ".open-meteo.com";
-        const u = new URL("https://" + host + apiPath);
+        const u = new URL("https://" + subDomain + ".open-meteo.com" + apiPath);
         Object.keys(paramsObj).forEach(function (k) {
           u.searchParams.set(k, paramsObj[k]);
         });
@@ -1045,7 +1192,6 @@
             const response = await fetch(url, { signal: controller.signal, cache: "default" });
             if (!response.ok) {
               const error = new Error("HTTP " + response.status);
-              // Retry only transient server/rate-limit responses, never invalid requests.
               if (attempt === 0 && [429, 500, 502, 503, 504].indexOf(response.status) !== -1) {
                 lastError = error;
               } else {
@@ -1056,9 +1202,7 @@
             }
           } catch (error) {
             lastError = error;
-            if (attempt > 0 || (error && error.name === "AbortError" && attempt > 0)) throw error;
-            // Network failures and timeouts get one short retry; HTTP 4xx do not.
-            if (error && /^HTTP 4\d\d$/.test(error.message || "")) throw error;
+            if (attempt > 0 || (error && /^HTTP 4\d\d$/.test(error.message || ""))) throw error;
           } finally {
             clearTimeout(timer);
           }
@@ -1069,6 +1213,9 @@
 
       async function runPipeline(lat, lon) {
         const runId = ++activeRunId;
+        const btnRefresh = document.getElementById("btn-refresh");
+        btnRefresh.disabled = true;
+
         const grid = buildSamplingGrid(lat, lon);
         const latsParam = grid.map(function (p) { return p.lat; }).join(",");
         const lonsParam = grid.map(function (p) { return p.lon; }).join(",");
@@ -1079,7 +1226,7 @@
           const forecastUrl = buildApiEndpoint("api", "/v1/forecast", {
             latitude: latsParam,
             longitude: lonsParam,
-            current: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code",
+            current: "temperature_2m,relative_humidity_2m,dew_point_2m,apparent_temperature,precipitation,rain,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code,shortwave_radiation",
             minutely_15: "precipitation",
             hourly: "temperature_2m,precipitation,precipitation_probability,weather_code,temperature_1000hPa,temperature_950hPa,temperature_925hPa,temperature_900hPa,geopotential_height_1000hPa,geopotential_height_950hPa,geopotential_height_925hPa,geopotential_height_900hPa,boundary_layer_height,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa,wind_speed_500hPa,wind_direction_500hPa,wind_speed_300hPa,wind_direction_300hPa,wind_speed_250hPa,wind_direction_250hPa,cloud_cover_850hPa,cloud_cover_700hPa,cloud_cover_500hPa,cloud_cover_300hPa,cloud_cover_250hPa",
             wind_speed_unit: "ms",
@@ -1094,15 +1241,11 @@
             timezone: "auto"
           });
 
-          // Start air-quality retrieval in parallel with the main forecast.
-          // The dashboard is rendered only after both data groups and radar analysis settle.
           const aqPromise = fetchJsonWithTimeout(aqUrl, 12000).catch(function (e) {
             console.warn("Air-quality retrieval skipped:", e);
             return null;
           });
 
-          // Load the main forecast. If an advanced variable is rejected, retry
-          // with a small, widely-supported set.
           let fcDataRaw;
           try {
             fcDataRaw = await fetchJsonWithTimeout(forecastUrl, 26000);
@@ -1121,13 +1264,12 @@
             fcDataRaw = await fetchJsonWithTimeout(basicUrl, 26000);
           }
           if (runId !== activeRunId) return;
-          // Elevation is included in the forecast response. Air quality is fetched
-          // asynchronously after the main dashboard renders.
-          const fcList = Array.isArray(fcDataRaw) ? fcDataRaw : [fcDataRaw];
 
+          const fcList = Array.isArray(fcDataRaw) ? fcDataRaw : [fcDataRaw];
           if (!fcList.length || !fcList[0] || !fcList[0].current || !fcList[0].hourly) {
             throw new Error("Forecast API returned an incomplete response");
           }
+
           const nodes = grid.map(function (pt, idx) {
             const fc = fcList[idx] || fcList[0];
             if (!fc || !fc.current || !fc.hourly) throw new Error("Forecast location " + idx + " is incomplete");
@@ -1151,38 +1293,50 @@
 
           let minSeaDist = null;
           for (let i = 1; i < nodes.length; i++) {
-            if (nodes[i].elevation <= 1.0) {
-              if (minSeaDist === null || nodes[i].ringKm < minSeaDist) {
-                minSeaDist = nodes[i].ringKm;
-              }
+            if (nodes[i].elevation <= 1.0 && (minSeaDist === null || nodes[i].ringKm < minSeaDist)) {
+              minSeaDist = nodes[i].ringKm;
             }
           }
-          const coastDistKm = minSeaDist !== null
-            ? (centerElev <= 5 && minSeaDist <= 12 ? 4.0 : minSeaDist)
-            : 40;
+          const coastDistKm = minSeaDist !== null ? (centerElev <= 5 && minSeaDist <= 12 ? 4.0 : minSeaDist) : 40;
           const marineWeight = minSeaDist !== null ? Math.exp(-coastDistKm / 25) : 0.05;
 
-          let sumU = 0;
-          let sumV = 0;
-          let sumW = 0;
-          nodes.forEach(function (n) {
-            const elevDiffAbs = Math.abs(n.elevation - centerElev);
-            const terrainShieldFactor = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 300);
-            const w = (n.ringKm === 0 ? 5.0 : 1.0 / (n.ringKm / 12)) * terrainShieldFactor;
-            const spd = n.current.wind_speed_10m || 0;
-            const dirRad = ((n.current.wind_direction_10m || 0) * Math.PI) / 180;
-            const u = -spd * Math.sin(dirRad);
-            const v = -spd * Math.cos(dirRad);
-            sumU += u * w;
-            sumV += v * w;
-            sumW += w;
+          const nodeWeights = nodes.map(function (n) {
+            const elevDiff = n.elevation - centerElev;
+            const elevDiffAbs = Math.abs(elevDiff);
+            const terrainShield = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 300);
+            const terrainSim = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 450);
+            const nIsCoastal = n.elevation <= 15;
+            const coastalSim = (centerElev <= 30 && nIsCoastal) ? (1 + 0.3 * marineWeight) : 1.0;
+            const validTemp = Number.isFinite(n.current.temperature_2m);
+            const validRh = Number.isFinite(n.current.relative_humidity_2m);
+            const validMslp = Number.isFinite(n.current.pressure_msl);
+            const validWind = Number.isFinite(n.current.wind_speed_10m) && Number.isFinite(n.current.wind_direction_10m);
+            const obsConf = (validTemp ? 0.35 : 0) + (validRh ? 0.25 : 0) + (validMslp ? 0.15 : 0) + (validWind ? 0.25 : 0);
+            return {
+              elevDiff: elevDiff,
+              windWeight: (n.ringKm === 0 ? 5.0 : 1.0 / (n.ringKm / 12)) * terrainShield * (0.4 + 0.6 * obsConf),
+              thermoWeight: (n.ringKm === 0 ? 6.0 : (1.0 / (n.ringKm / 12)) * coastalSim) * terrainSim * (0.4 + 0.6 * obsConf),
+              obsConf: obsConf
+            };
           });
-          const meanU = sumU / sumW;
-          const meanV = sumV / sumW;
+
+          let sumU = 0, sumV = 0, sumWindW = 0;
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            const spd = Number(n.current.wind_speed_10m);
+            const dir = Number(n.current.wind_direction_10m);
+            if (!Number.isFinite(spd) || !Number.isFinite(dir)) continue;
+            const dirRad = (dir * Math.PI) / 180;
+            const w = nodeWeights[i].windWeight;
+            sumU += (-spd * Math.sin(dirRad)) * w;
+            sumV += (-spd * Math.cos(dirRad)) * w;
+            sumWindW += w;
+          }
+          const meanU = sumWindW > 0 ? sumU / sumWindW : 0;
+          const meanV = sumWindW > 0 ? sumV / sumWindW : 0;
           const synthWindSpd = Math.hypot(meanU, meanV);
           const synthWindDeg = (((Math.atan2(-meanU, -meanV) * 180) / Math.PI) + 360) % 360;
           const synthWindDir16 = degTo16Compass(synthWindDeg);
-          // Meteorological wind direction is the direction FROM which the wind blows.
           const upwindRad = synthWindDeg * Math.PI / 180;
           const upwindUx = Math.sin(upwindRad);
           const upwindVy = Math.cos(upwindRad);
@@ -1201,8 +1355,7 @@
             if (!Number.isFinite(speed) || !Number.isFinite(direction)) return null;
             const radians = direction * Math.PI / 180;
             const cloudFactor = Number.isFinite(cloud) ? (0.5 + cloud / 200) : 0.75;
-            const weight = baseWeight * cloudFactor;
-            return { u: -speed * Math.sin(radians), v: -speed * Math.cos(radians), weight: weight };
+            return { u: -speed * Math.sin(radians), v: -speed * Math.cos(radians), weight: baseWeight * cloudFactor };
           }
 
           const cloudLayerWinds = [
@@ -1213,27 +1366,23 @@
             pressureWind("wind_speed_250hPa", "wind_direction_250hPa", "cloud_cover_250hPa", 0.10)
           ].filter(Boolean);
 
-          let steeringU = 0;
-          let steeringV = 0;
-          let steeringWeight = 0;
-          cloudLayerWinds.forEach(function (w) {
-            steeringU += w.u * w.weight;
-            steeringV += w.v * w.weight;
-            steeringWeight += w.weight;
-          });
+          let steeringU = 0, steeringV = 0, steeringWeight = 0;
+          for (let i = 0; i < cloudLayerWinds.length; i++) {
+            steeringU += cloudLayerWinds[i].u * cloudLayerWinds[i].weight;
+            steeringV += cloudLayerWinds[i].v * cloudLayerWinds[i].weight;
+            steeringWeight += cloudLayerWinds[i].weight;
+          }
           if (steeringWeight > 0) {
             steeringU /= steeringWeight;
             steeringV /= steeringWeight;
           } else {
-            // Fallback only when pressure-level winds are unavailable.
             steeringU = meanU;
             steeringV = meanV;
           }
           const steeringWindSpd = Math.hypot(steeringU, steeringV);
           const steeringWindDeg = (((Math.atan2(-steeringU, -steeringV) * 180 / Math.PI) + 360) % 360);
-          const radarPromise = analyzeRadarDbzDualFrame(lat, lon, steeringWindDeg, steeringWindSpd);
+          const radarPromise = analyzeRadarDbzDualFrame(lat, lon, steeringWindDeg, steeringWindSpd, centerElev);
 
-          // Fit the low-level temperature profile, prioritising levels inside the boundary layer.
           const boundaryLayerHeight = centerNode.hourly.boundary_layer_height && centerNode.hourly.boundary_layer_height[profileIdx];
           const thermalLevels = [
             { t: centerNode.hourly.temperature_1000hPa, z: centerNode.hourly.geopotential_height_1000hPa },
@@ -1248,73 +1397,70 @@
 
           let fitLevels = thermalLevels;
           if (Number.isFinite(boundaryLayerHeight) && boundaryLayerHeight > 100) {
-            const inBoundaryLayer = thermalLevels.filter(function (level) {
+            const inBL = thermalLevels.filter(function (level) {
               return level.z <= centerElev + boundaryLayerHeight + 250;
             });
-            if (inBoundaryLayer.length >= 2) fitLevels = inBoundaryLayer;
+            if (inBL.length >= 2) fitLevels = inBL;
           }
           let lapseRateCPerKm = 6.5;
           if (fitLevels.length >= 2) {
-            const meanZ = fitLevels.reduce(function (sum, x) { return sum + x.z; }, 0) / fitLevels.length;
-            const meanT = fitLevels.reduce(function (sum, x) { return sum + x.t; }, 0) / fitLevels.length;
-            let numerator = 0, denominator = 0;
-            fitLevels.forEach(function (x) {
-              numerator += (x.z - meanZ) * (x.t - meanT);
-              denominator += (x.z - meanZ) * (x.z - meanZ);
-            });
-            if (denominator > 10000) lapseRateCPerKm = Math.max(-5, Math.min(10, -(numerator / denominator) * 1000));
+            const meanZ = fitLevels.reduce(function (s, x) { return s + x.z; }, 0) / fitLevels.length;
+            const meanT = fitLevels.reduce(function (s, x) { return s + x.t; }, 0) / fitLevels.length;
+            let num = 0, den = 0;
+            for (let i = 0; i < fitLevels.length; i++) {
+              num += (fitLevels[i].z - meanZ) * (fitLevels[i].t - meanT);
+              den += (fitLevels[i].z - meanZ) * (fitLevels[i].z - meanZ);
+            }
+            if (den > 10000) lapseRateCPerKm = clamp(-(num / den) * 1000, -5, 10);
           }
 
-          let weightedBaseTemp = 0;
-          let weightedBaseRh = 0;
-          let weightedBaseMslp = 0;
-          let baseWeightTotal = 0;
+          let weightedBaseTemp = 0, weightedBaseRh = 0, weightedBaseMslp = 0, baseWeightTotal = 0;
+          let weightedAdvApparent = 0, weightedModelApparent = 0, advWTotal = 0, modelWTotal = 0;
 
-          nodes.forEach(function (n) {
-            const elevDiff = n.elevation - centerElev;
-            const elevDiffAbs = Math.abs(elevDiff);
-            const boundedElevDiff = Math.max(-1200, Math.min(1200, elevDiff));
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            const nw = nodeWeights[i];
+            const w = nw.thermoWeight;
+            const boundedElevDiff = clamp(nw.elevDiff, -1200, 1200);
             const lapseCorrectedTemp = n.current.temperature_2m + (boundedElevDiff / 1000) * lapseRateCPerKm;
-            const terrainSimilarity = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 450);
-            const nIsCoastal = n.elevation <= 15;
-            const coastalSimilarity = (centerElev <= 30 && nIsCoastal) ? (1 + 0.3 * marineWeight) : 1.0;
-            const distW = (n.ringKm === 0 ? 6.0 : (1.0 / (n.ringKm / 12)) * coastalSimilarity) * terrainSimilarity;
+            const nWindSpd = Number.isFinite(n.current.wind_speed_10m) ? n.current.wind_speed_10m : synthWindSpd;
+            const nDew = Number.isFinite(n.current.dew_point_2m) ? n.current.dew_point_2m : null;
+            const nSolar = Number.isFinite(n.current.shortwave_radiation) ? n.current.shortwave_radiation : null;
 
-            weightedBaseTemp += lapseCorrectedTemp * distW;
-            weightedBaseRh += n.current.relative_humidity_2m * distW;
-            weightedBaseMslp += n.current.pressure_msl * distW;
-            baseWeightTotal += distW;
-          });
+            weightedBaseTemp += lapseCorrectedTemp * w;
+            weightedBaseRh += n.current.relative_humidity_2m * w;
+            weightedBaseMslp += n.current.pressure_msl * w;
+            baseWeightTotal += w;
+
+            const advAt = calculateAdvancedApparentTemp(lapseCorrectedTemp, n.current.relative_humidity_2m, nWindSpd, nDew, nSolar);
+            weightedAdvApparent += advAt * w;
+            advWTotal += w;
+
+            const modelAt = Number(n.current.apparent_temperature);
+            if (Number.isFinite(modelAt)) {
+              weightedModelApparent += modelAt * w;
+              modelWTotal += w;
+            }
+          }
 
           const finalTemp = weightedBaseTemp / baseWeightTotal;
-          const finalRhInt = Math.max(10, Math.min(100, Math.round(weightedBaseRh / baseWeightTotal)));
+          const finalRhInt = Math.round(clamp(weightedBaseRh / baseWeightTotal, 10, 100));
           const finalMslpInt = Math.round(weightedBaseMslp / baseWeightTotal);
-          let weightedApparent = 0;
-          let apparentWeightTotal = 0;
-          nodes.forEach(function (n) {
-            const elevDiff = n.elevation - centerElev;
-            const elevDiffAbs = Math.abs(elevDiff);
-            const terrainSimilarity = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 450);
-            const nIsCoastal = n.elevation <= 15;
-            const coastalSimilarity = (centerElev <= 30 && nIsCoastal) ? (1 + 0.3 * marineWeight) : 1.0;
-            const w = (n.ringKm === 0 ? 6.0 : (1.0 / (n.ringKm / 12)) * coastalSimilarity) * terrainSimilarity;
-            const apparent = Number(n.current.apparent_temperature);
-            if (!Number.isFinite(apparent)) return;
-            weightedApparent += apparent * w;
-            apparentWeightTotal += w;
-          });
-          const apparentTempInt = Math.round(apparentWeightTotal > 0
-            ? weightedApparent / apparentWeightTotal
-            : calculateApparentTemp(finalTemp, finalRhInt, synthWindSpd));
           const windSpdInt = Math.round(synthWindSpd);
 
-          // First render: core weather is independent of AQ and radar availability.
+          const advApparent = advWTotal > 0 ? weightedAdvApparent / advWTotal : finalTemp;
+          const modelApparent = modelWTotal > 0 ? weightedModelApparent / modelWTotal : advApparent;
+          const hasDewOrSolar = Number.isFinite(centerNode.current.dew_point_2m) || Number.isFinite(centerNode.current.shortwave_radiation);
+          const advConfidence = hasDewOrSolar ? 0.72 : 0.55;
+          const apparentTempInt = Math.round(advApparent * advConfidence + modelApparent * (1 - advConfidence));
+
           document.getElementById("val-temp").textContent = finalTemp.toFixed(1);
           document.getElementById("val-apparent").textContent = apparentTempInt;
           document.getElementById("val-wind-combined").textContent = synthWindDir16 + Math.round(synthWindDeg) + "°，" + windSpdInt + "m/s";
           document.getElementById("val-rh").textContent = finalRhInt;
           document.getElementById("val-mslp").textContent = finalMslpInt;
           setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 天氣資料已更新，正在整合空品與雷達...");
+
           const safeCurrHourIdx = profileIdx;
           const tempCorrectionDelta = finalTemp - centerNode.current.temperature_2m;
           const hourly24Items = [];
@@ -1327,34 +1473,39 @@
             const twTimeLabel = formatTaiwan12Hour(hour24);
             const rawHTemp = centerNode.hourly.temperature_2m[hIdx];
             const estTempInt = Number.isFinite(rawHTemp) ? Math.round(rawHTemp + tempCorrectionDelta) : "--";
-            const wCode = centerNode.hourly.weather_code[hIdx];
-            const weatherText = wmoCodeToText(wCode);
+            const weatherText = wmoCodeToText(centerNode.hourly.weather_code[hIdx]);
             const popInt = Math.round(centerNode.hourly.precipitation_probability[hIdx] || 0);
             if (popInt > maxPop24h) maxPop24h = popInt;
             hourly24Items.push(twTimeLabel + "，" + estTempInt + "°，" + weatherText + "，降雨機率" + popInt + "%");
           }
           const earlyHourlyList = document.getElementById("list-hourly-24h");
           earlyHourlyList.innerHTML = "";
-          hourly24Items.forEach(function (line) {
+          for (let i = 0; i < hourly24Items.length; i++) {
             const li = document.createElement("li");
-            li.textContent = line;
+            li.textContent = hourly24Items[i];
             earlyHourlyList.appendChild(li);
-          });
+          }
 
-          // Second render: air quality is independent of radar processing.
+          // Second render: unified confidence-weighted air quality fusion
           const aqRaw = await aqPromise;
           if (runId !== activeRunId) return;
           if (aqRaw) {
             const aqArr = Array.isArray(aqRaw) ? aqRaw : [aqRaw];
-            nodes.forEach(function (n, idx) {
-              const item = aqArr[idx] || (aqArr.length === 1 && idx === 0 ? aqArr[0] : null);
-              n.aqCurrent = item && item.current ? item.current : null;
-            });
+            for (let i = 0; i < nodes.length; i++) {
+              const item = aqArr[i] || (aqArr.length === 1 && i === 0 ? aqArr[0] : null);
+              nodes[i].aqCurrent = item && item.current ? item.current : null;
+            }
           }
-          let pm25Sum = 0, pm10Sum = 0, aqWSum = 0;
-          nodes.forEach(function (n) {
-            if (!n.aqCurrent || !Number.isFinite(n.aqCurrent.pm2_5) || !Number.isFinite(n.aqCurrent.pm10)) return;
-            const elevDiffAbs = Math.abs(n.elevation - centerElev);
+          let pm25Sum = 0, pm10Sum = 0, aqiWeightedSum = 0, aqWSum = 0;
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            if (!n.aqCurrent) continue;
+            const pm25 = Number(n.aqCurrent.pm2_5);
+            const pm10 = Number(n.aqCurrent.pm10);
+            const rawAqi = Number(n.aqCurrent.us_aqi);
+            if (!Number.isFinite(pm25) && !Number.isFinite(pm10) && !Number.isFinite(rawAqi)) continue;
+
+            const elevDiffAbs = Math.abs(nodeWeights[i].elevDiff);
             const terrainFactor = n.ringKm === 0 ? 1.0 : Math.exp(-elevDiffAbs / 350);
             let w = (n.ringKm === 0 ? 4.0 : 1.0 / (n.ringKm / 12)) * terrainFactor;
             if (n.ringKm > 0) {
@@ -1362,14 +1513,30 @@
               const alignment = upwindUx * Math.sin(bRad) + upwindVy * Math.cos(bRad);
               w *= 1 + Math.max(0, alignment) * Math.min(1.5, synthWindSpd / 4);
             }
-            pm25Sum += n.aqCurrent.pm2_5 * w;
-            pm10Sum += n.aqCurrent.pm10 * w;
+            const nodeAqi = Number.isFinite(rawAqi) ? rawAqi : pm25ToUsAqi(pm25);
+            if (Number.isFinite(pm25)) pm25Sum += pm25 * w;
+            if (Number.isFinite(pm10)) pm10Sum += pm10 * w;
+            if (Number.isFinite(nodeAqi)) aqiWeightedSum += nodeAqi * w;
             aqWSum += w;
-          });
-          const centerAqi = centerNode.aqCurrent && Number.isFinite(centerNode.aqCurrent.us_aqi) ? centerNode.aqCurrent.us_aqi : null;
-          const finalAqiInt = centerAqi === null ? null : Math.round(centerAqi);
+          }
+
           const finalPm25Int = aqWSum > 0 ? Math.round(pm25Sum / aqWSum) : null;
           const finalPm10Int = aqWSum > 0 ? Math.round(pm10Sum / aqWSum) : null;
+          const weightedAqi = aqWSum > 0 ? aqiWeightedSum / aqWSum : null;
+          const centerAqi = centerNode.aqCurrent && Number.isFinite(centerNode.aqCurrent.us_aqi) ? centerNode.aqCurrent.us_aqi : null;
+          const derivedAqi = finalPm25Int !== null ? pm25ToUsAqi(finalPm25Int) : null;
+          let finalAqiInt = null;
+          if (weightedAqi !== null && centerAqi !== null) {
+            const agreement = 1 - clamp(Math.abs(weightedAqi - centerAqi) / 60, 0, 0.5);
+            const centerW = 0.55 + 0.25 * agreement;
+            const blended = centerAqi * centerW + weightedAqi * (1 - centerW);
+            finalAqiInt = Math.round(derivedAqi !== null ? blended * 0.8 + derivedAqi * 0.2 : blended);
+          } else if (weightedAqi !== null) {
+            finalAqiInt = Math.round(weightedAqi);
+          } else if (derivedAqi !== null) {
+            finalAqiInt = derivedAqi;
+          }
+
           const aqiMeta = finalAqiInt === null ? { label: "暫無資料", cls: "" } : classifyAQI(finalAqiInt);
           const aqiBadge = document.getElementById("val-aqi-cat");
           aqiBadge.textContent = aqiMeta.label;
@@ -1379,18 +1546,18 @@
           document.getElementById("val-pm10").textContent = finalPm10Int === null ? "--" : finalPm10Int;
           setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 天氣與空品已更新，正在分析雷達回波...");
 
-          // Third render: wait only for radar nowcast after the other sections are visible.
+          // Third render: ground-verified radar nowcast & rainfall
           const radarResult = await radarPromise || {
             summary: "雷達資料暫時無法取得（不代表無降雨）",
-            hasThreat: false, overheadDbz: null, incomingDbz: null, etaMin: null, unavailable: true
+            hasThreat: false, overheadDbz: null, incomingDbz: null, etaMin: null, unavailable: true, confidence: 0
           };
           if (runId !== activeRunId) return;
 
           const nowLocal = new Date();
           const todayStr = centerNode.current.time.slice(0, 10);
           let dailyAccumMm = 0;
-          for (let h = 0; h <= safeCurrHourIdx && h < centerNode.hourly.time.length; h++) {
-            if (centerNode.hourly.time[h].startsWith(todayStr) && h < safeCurrHourIdx) {
+          for (let h = 0; h < safeCurrHourIdx && h < centerNode.hourly.time.length; h++) {
+            if (centerNode.hourly.time[h].startsWith(todayStr)) {
               const p = centerNode.hourly.precipitation[h];
               if (Number.isFinite(p)) dailyAccumMm += Math.max(0, p);
             }
@@ -1405,25 +1572,27 @@
           let m15StartIdx = 0;
           if (m15Valid) {
             let bestDiff = Infinity;
-            m15.time.forEach(function (tStr, idx) {
-              const diff = Math.abs(new Date(tStr).getTime() - new Date(centerNode.current.time).getTime());
-              if (diff < bestDiff) { bestDiff = diff; m15StartIdx = idx; }
-            });
+            for (let i = 0; i < m15.time.length; i++) {
+              const diff = Math.abs(new Date(m15.time[i]).getTime() - currentTimeMs);
+              if (diff < bestDiff) { bestDiff = diff; m15StartIdx = i; }
+            }
           }
-          const nearNodes = nodes.filter(function (n) { return n.ringKm <= 12; });
+
           const rates15m = [];
           for (let k = 0; k < 8; k++) {
             let p15Sum = 0, wSum = 0;
             if (m15Valid) {
               const idx = Math.min(m15.time.length - 1, m15StartIdx + k);
-              nearNodes.forEach(function (n) {
+              for (let i = 0; i < nodes.length; i++) {
+                const n = nodes[i];
+                if (n.ringKm > 12) continue;
                 const series = n.minutely_15 && n.minutely_15.precipitation;
                 const val = series && Number.isFinite(series[idx]) ? series[idx] : null;
-                if (val === null) return;
+                if (val === null) continue;
                 const w = n.ringKm === 0 ? 4.0 : 1.0;
                 p15Sum += Math.max(0, val) * w;
                 wSum += w;
-              });
+              }
             }
             rates15m.push(wSum > 0 ? (p15Sum / wSum) * 4 : null);
           }
@@ -1444,15 +1613,29 @@
             return r0 * (1 - frac) + r1 * frac;
           }
 
+          // Ground verification factor to prevent virga / clutter false-heavy-rain overforecasts
+          const modelCurrentRate = Number.isFinite(rates15m[0])
+            ? rates15m[0] : Math.max(0, Number(centerNode.current.precipitation) || 0) * 4;
+          const nextHourlyPop = Number(centerNode.hourly.precipitation_probability[safeCurrHourIdx + 1]) || 0;
+          const nextHourlyPrecip = Number(centerNode.hourly.precipitation[safeCurrHourIdx + 1]) || 0;
+          const hasSurfaceRainSignal = modelCurrentRate >= 0.2 || nextHourlyPrecip >= 0.2 || nextHourlyPop >= 45;
+          const surfaceVerificationFactor = hasSurfaceRainSignal
+            ? 1.0
+            : (finalRhInt >= 88 ? 0.45 : (finalRhInt >= 78 ? 0.25 : 0.12));
+
           const radarAvailable = !radarResult.unavailable;
+          const radarConf = radarAvailable ? clamp((radarResult.confidence || 0.5) * surfaceVerificationFactor, 0.05, 1) : 0;
+          const zrCfg = radarResult.zrCfg || getLocalizedZRConfig(lat, nowLocal.getMonth() + 1, centerElev);
+
           const radarOverheadRain = (radarAvailable && radarResult.overheadStats)
-            ? radarResult.overheadStats.meanRainMmHr * (radarResult.echoTrendFactor || 1)
+            ? radarResult.overheadStats.meanRainMmHr * (radarResult.echoTrendFactor || 1) * surfaceVerificationFactor
             : (radarAvailable && Number.isFinite(radarResult.overheadDbz)
-              ? dbzToEstRainMmHr(radarResult.overheadDbz) * (radarResult.echoTrendFactor || 1) : null);
+              ? dbzToEstRainMmHr(radarResult.overheadDbz, 0.25, zrCfg) * (radarResult.echoTrendFactor || 1) * surfaceVerificationFactor : null);
+
           const radarIncomingRain = (radarAvailable && radarResult.incomingStats)
-            ? radarResult.incomingStats.meanRainMmHr * (radarResult.echoTrendFactor || 1)
+            ? radarResult.incomingStats.meanRainMmHr * (radarResult.echoTrendFactor || 1) * surfaceVerificationFactor
             : (radarAvailable && Number.isFinite(radarResult.incomingDbz)
-              ? dbzToEstRainMmHr(radarResult.incomingDbz) * (radarResult.echoTrendFactor || 1) : null);
+              ? dbzToEstRainMmHr(radarResult.incomingDbz, 0.35, zrCfg) * (radarResult.echoTrendFactor || 1) * surfaceVerificationFactor : null);
 
           const baseStart = new Date(nowLocal.getTime());
           baseStart.setSeconds(0, 0);
@@ -1464,33 +1647,26 @@
             const midMinute = s * 10 + 5;
             let interpRate = getInterpolatedRateAtMinute(midMinute);
 
-            // Radar corrects the model background; it is not added as an independent
-            // second rain system. Confidence decays with lead time and missing radar
-            // coverage never becomes a zero-rain observation.
-            const advectedPatch = radarAvailable && radarResult.advectedStats
-              ? radarResult.advectedStats[s] : null;
+            const advectedPatch = radarAvailable && radarResult.advectedStats ? radarResult.advectedStats[s] : null;
             if (advectedPatch) {
-              const radarLeadWeight = Math.max(0.10, 1 - midMinute / 100);
-              const projectedRate = advectedPatch.meanRainMmHr * (radarResult.echoTrendFactor || 1);
-              const radarBlend = 0.55 * radarLeadWeight;
-              interpRate = Math.max(0, Math.min(80,
-                interpRate * (1 - radarBlend) + projectedRate * radarBlend));
+              const leadDecay = Math.max(0.12, 1 - midMinute / 105);
+              const patchConf = clamp(advectedPatch.confidence * surfaceVerificationFactor, 0.05, 1);
+              const projectedRate = advectedPatch.meanRainMmHr * (radarResult.echoTrendFactor || 1) * surfaceVerificationFactor;
+              const blend = clamp(0.60 * leadDecay * patchConf, 0.03, 0.65);
+              interpRate = clamp(interpRate * (1 - blend) + projectedRate * blend, 0, zrCfg.maxRateMmHr);
             } else if (radarAvailable && Number.isFinite(radarOverheadRain) && radarOverheadRain > 0 && midMinute <= 45) {
-              const radarLeadWeight = Math.max(0.15, 1 - midMinute / 55);
-              const corrected = interpRate * (1 - 0.55 * radarLeadWeight) + radarOverheadRain * 0.55 * radarLeadWeight;
-              interpRate = Math.max(0, Math.min(80, corrected));
+              const leadDecay = Math.max(0.15, 1 - midMinute / 55);
+              const blend = clamp(0.50 * leadDecay * radarConf, 0.04, 0.55);
+              interpRate = clamp(interpRate * (1 - blend) + radarOverheadRain * blend, 0, zrCfg.maxRateMmHr);
             }
 
-            // The upstream-cell ETA is a fallback only when the advected local
-            // patch is unavailable; this avoids counting the same echo twice.
             if (radarAvailable && !advectedPatch && radarResult.etaMin !== null && radarResult.etaMin > 0 && Number.isFinite(radarIncomingRain) && radarIncomingRain > 0) {
               const distFromArrival = Math.abs(midMinute - radarResult.etaMin);
               if (distFromArrival <= 20 && midMinute <= 60) {
                 const bellWeight = 1 - (distFromArrival / 25);
                 const leadDecay = Math.max(0.2, 1 - midMinute / 75);
-                const radarBlend = Math.min(0.35, 0.35 * bellWeight * leadDecay);
-                interpRate = Math.max(0, Math.min(80,
-                  interpRate * (1 - radarBlend) + radarIncomingRain * radarBlend));
+                const blend = clamp(0.32 * bellWeight * leadDecay * radarConf, 0.03, 0.30);
+                interpRate = clamp(interpRate * (1 - blend) + radarIncomingRain * blend, 0, zrCfg.maxRateMmHr);
               }
             }
 
@@ -1505,38 +1681,35 @@
             return acc + item.rateMmHr * (10 / 60);
           }, 0);
 
-          const modelCurrentRate = Number.isFinite(rates15m[0])
-            ? rates15m[0] : Math.max(0, Number(centerNode.current.precipitation) || 0) * 4;
-          const currentRateMmHr = radarAvailable && Number.isFinite(radarOverheadRain)
-            ? Math.max(0, Math.min(80, modelCurrentRate * 0.45 + radarOverheadRain * 0.55))
+          const currRadarBlend = radarAvailable && Number.isFinite(radarOverheadRain)
+            ? clamp((0.35 + 0.30 * radarConf) * (hasSurfaceRainSignal ? 1.0 : 0.45), 0.05, 0.65)
+            : 0;
+          const currentRateMmHr = currRadarBlend > 0
+            ? clamp(modelCurrentRate * (1 - currRadarBlend) + radarOverheadRain * currRadarBlend, 0, zrCfg.maxRateMmHr)
             : modelCurrentRate;
           const currentIntensityText = classifyRainIntensity(currentRateMmHr);
 
-          // Open-Meteo's minutely_15 product does not expose precipitation_probability.
-          // Use the matching hourly probability instead of requesting an invalid variable.
           let currentPopInt = Math.round(
             Number.isFinite(centerNode.hourly.precipitation_probability[safeCurrHourIdx])
               ? centerNode.hourly.precipitation_probability[safeCurrHourIdx]
               : 0
           );
-          if (Number.isFinite(radarResult.overheadDbz) && radarResult.overheadDbz >= 25) {
-            currentPopInt = Math.max(currentPopInt, 85);
-          } else if (radarResult.hasThreat) {
-            currentPopInt = Math.max(currentPopInt, 70);
+          if (Number.isFinite(radarResult.overheadDbz) && radarResult.overheadDbz >= 32 && hasSurfaceRainSignal) {
+            currentPopInt = Math.max(currentPopInt, Math.round(72 + 15 * radarConf));
+          } else if (radarResult.hasThreat && hasSurfaceRainSignal) {
+            currentPopInt = Math.max(currentPopInt, Math.round(60 + 15 * radarConf));
           }
 
-          const hasRainSoon = currentRateMmHr >= 0.1 || slots90m.some(function (s) { return s.rateMmHr >= 0.1; }) || currentPopInt >= 50;
-          const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h, radarResult.hasThreat);
+          const effectiveRadarThreat = Boolean(radarResult.hasThreat && (hasSurfaceRainSignal || (radarResult.overheadDbz >= 45)));
+          const hasRainSoon = currentRateMmHr >= 0.2 || slots90m.some(function (s) { return s.rateMmHr >= 0.2; }) || currentPopInt >= 50;
+          const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h, effectiveRadarThreat);
 
           document.getElementById("val-temp").textContent = finalTemp.toFixed(1);
           document.getElementById("val-apparent").textContent = apparentTempInt;
           document.getElementById("val-clothing-advice").textContent = clothingAdvice;
-
           document.getElementById("val-wind-combined").textContent = synthWindDir16 + Math.round(synthWindDeg) + "°，" + windSpdInt + "m/s";
-
           document.getElementById("val-rh").textContent = finalRhInt;
           document.getElementById("val-mslp").textContent = finalMslpInt;
-
           document.getElementById("val-pop").textContent = currentPopInt;
           document.getElementById("val-rain-intensity").textContent = currentIntensityText;
           document.getElementById("val-daily-rain").textContent = dailyAccumMm.toFixed(1);
@@ -1544,24 +1717,26 @@
           document.getElementById("val-radar-summary").textContent = radarResult.summary;
 
           const list90El = document.getElementById("list-nowcast-90m");
-          list90El.innerHTML = "";
-          slots90m.forEach(function (s) {
+          const frag90 = document.createDocumentFragment();
+          for (let i = 0; i < slots90m.length; i++) {
+            const s = slots90m[i];
             const li = document.createElement("li");
-            if (s.intensityText !== "無降水") {
-              li.className = "wet";
-            }
+            if (s.intensityText !== "無降水") li.className = "wet";
             li.textContent = s.rangeLabel + "，" + s.intensityText;
-            list90El.appendChild(li);
-          });
+            frag90.appendChild(li);
+          }
+          list90El.innerHTML = "";
+          list90El.appendChild(frag90);
 
           const nowStr = new Date().toLocaleTimeString("zh-TW", { hour12: false });
           setMeta(lat.toFixed(4) + "°N, " + lon.toFixed(4) + "°E · 海拔 " + Math.round(centerElev) + "m · 更新於 " + nowStr + " · Open-Meteo / RainViewer");
-
         } catch (err) {
           if (runId !== activeRunId) return;
           console.error("Weather pipeline failed:", err);
           const reason = err && err.message ? err.message : "未知錯誤";
           setMeta("天氣資料暫時無法取得（" + reason + "），請稍後重新整理");
+        } finally {
+          if (runId === activeRunId) btnRefresh.disabled = false;
         }
       }
 
