@@ -2,7 +2,12 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="天氣即時預報" />
+  <meta name="application-name" content="天氣即時預報" />
+  <meta name="theme-color" content="#0b0f17" />
 <title>天氣即時預報</title>
 <style>
 
@@ -35,7 +40,7 @@
       color: var(--text-main);
       font-family: var(--font-sans);
       line-height: 1.5;
-      padding: 16px 16px 28px 16px;
+      padding: max(16px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)) 16px;
     }
 
     .container {
@@ -1665,7 +1670,7 @@ function windwardCorrection(grad, windU, windV) {
 // Snapshots of each forecast are scored on later loads against CWA
 // station observations that have since occurred. Running MAE/bias/Brier
 // adapt probability calibration and radar blend within hard bounds.
-const VALIDATION_KEY = "wx_validation_v2";
+const VALIDATION_KEY = "wx_validation_v3";
 function loadValidation() {
   try {
     const raw = localStorage.getItem(VALIDATION_KEY);
@@ -1680,32 +1685,62 @@ function saveValidation(v) {
     localStorage.setItem(VALIDATION_KEY, JSON.stringify(v));
   } catch (e) { /* storage full/unavailable: validation is best-effort */ }
 }
-function scoreSnapshots(v, obsTemp, obsRainPast1Mm, nowMs) {
+function scoreSnapshots(v, wx, rain, nowMs) {
+  // 只用時段相符、同一測站的觀測評分；對不上就不評
   let changed = false;
+  const st = v.stats;
+  const obsT = wx && wx.temp !== null ? wx.nearest.st.obsMs : null;
+  const g = rain && rain.nearest.dist <= 5 && rain.nearest.past1 !== null ? rain.nearest : null;
   for (const snap of v.snapshots) {
-    if (snap.scored || nowMs - snap.t < 55*60000 || nowMs - snap.t > 6*3600000) continue;
-    if (obsTemp === null && obsRainPast1Mm === null) continue;
-    snap.scored = true; changed = true;
-    const st = v.stats;
-    if (obsTemp !== null && Number.isFinite(snap.temp)) {
-      st.n++; st.tempAbs += Math.abs(snap.temp - obsTemp); st.tempBias += snap.temp - obsTemp;
-    }
-    if (obsRainPast1Mm !== null && Number.isFinite(snap.rain60)) {
-      st.rainAbs += Math.abs(snap.rain60 - obsRainPast1Mm);
-      const outcome = obsRainPast1Mm > 0.1 ? 1 : 0;
-      st.brier += Math.pow((snap.pop || 0)/100 - outcome, 2); st.brierN++;
-    }
-    if (obsTemp !== null && snap.modelTemps) {
-      for (const m of Object.keys(snap.modelTemps)) {
+    if (nowMs - snap.t > 6*3600000) continue;
+    if (!snap.tempScored && obsT !== null && snap.wxId === wx.nearest.st.lat + "," + wx.nearest.st.lon &&
+        obsT > snap.wxUsed && Math.abs(obsT - snap.t) <= 10*60000 && Number.isFinite(snap.temp)) {
+      snap.tempScored = true; changed = true;
+      st.n++; st.tempAbs += Math.abs(snap.temp - wx.temp); st.tempBias += snap.temp - wx.temp;
+      for (const m of Object.keys(snap.modelTemps || {})) {
         if (!Number.isFinite(snap.modelTemps[m])) continue;
-        st.modelTempAbs[m] = (st.modelTempAbs[m] || 0) + Math.abs(snap.modelTemps[m] - obsTemp);
+        st.modelTempAbs[m] = (st.modelTempAbs[m] || 0) + Math.abs(snap.modelTemps[m] - wx.temp);
         st.modelN[m] = (st.modelN[m] || 0) + 1;
+      }
+    }
+    if (!snap.scored && g && snap.rainId === g.st.lat + "," + g.st.lon &&
+        Math.abs(g.st.obsMs - (snap.t + 3600000)) <= 5*60000 && Number.isFinite(snap.rain60)) {
+      snap.scored = true; changed = true;
+      const wet = g.past1 > 0.1;
+      st.rainAbs += Math.abs(snap.rain60 - g.past1);
+      st.brier += Math.pow((snap.pop || 0)/100 - (wet ? 1 : 0), 2); st.brierN++;
+      st.cmp = st.cmp || {};
+      for (const k of Object.keys(snap.alt || {})) {
+        const f = snap.alt[k];
+        if (!Number.isFinite(f)) continue;
+        const c = st.cmp[k] || (st.cmp[k] = { n: 0, abs: 0, hit: 0, miss: 0, fa: 0, dry: 0 });
+        c.n++; c.abs += Math.abs(f - g.past1);
+        c[f > 0.1 ? (wet ? "hit" : "fa") : (wet ? "miss" : "dry")]++;
       }
     }
   }
   if (changed) saveValidation(v);
   return v;
 }
+// 長按（約 1.5 秒）標題查看各預報的驗證成績，畫面不增加任何項目
+(function () {
+  const h = document.querySelector("h1");
+  if (!h) return;
+  let timer;
+  function report() {
+    const cmp = loadValidation().stats.cmp || {};
+    const lines = Object.keys(cmp).map(function (k) {
+      const c = cmp[k];
+      return k + "：" + c.n + " 筆，漏報 " + c.miss + "/" + (c.hit + c.miss) + "，誤報 " + c.fa + "/" + (c.hit + c.fa) +
+        "，平均誤差 " + (c.abs / c.n).toFixed(2) + " mm";
+    });
+    alert(lines.length ? lines.join("\n") : "尚無時段相符的驗證資料");
+  }
+  function cancel() { clearTimeout(timer); }
+  h.addEventListener("pointerdown", function () { timer = setTimeout(report, 1500); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(function (n) { h.addEventListener(n, cancel); });
+  h.style.userSelect = "none"; h.style.webkitUserSelect = "none"; h.style.webkitTouchCallout = "none";
+})();
 function calibrationFromStats(stats) {
   // Bounded adaptation only with enough samples; otherwise neutral.
   let probFactor = 1, radarBlendFactor = 1, tempBiasCorr = 0;
@@ -2147,9 +2182,7 @@ async function runPipeline(lat, lon, locMeta) {
     // Validation loop: score past snapshots against current station obs,
     // derive bounded calibration for this run.
     const validation = loadValidation();
-    scoreSnapshots(validation,
-      cwaWxSum ? cwaWxSum.temp : null,
-      cwaRainSum ? cwaRainSum.past1Mm : null, nowMs);
+    scoreSnapshots(validation, cwaWxSum, cwaRainSum, nowMs);
     const calibration = calibrationFromStats(validation.stats);
     finalTemp += calibration.tempBiasCorr;
     const finalDewPoint = dewPointFromTempRh(finalTemp, finalRh);
@@ -2453,6 +2486,7 @@ async function runPipeline(lat, lon, locMeta) {
       });
     }
 
+    const preQpf60Mm = slots90m.slice(0, 6).reduce(function (acc, item) { return acc + item.rateMmHr / 6; }, 0);
     // QPF anchoring: scale first-60-min slot total toward QPESUMS
     // next-1-hour forecast (bounded, partial weight; slot shape kept).
     if (cwaGrids && Number.isFinite(cwaGrids.qpfNext1Mm)) {
@@ -2566,7 +2600,22 @@ async function runPipeline(lat, lon, locMeta) {
         const idx = r.hourly.time.indexOf(centerNode.hourly.time[safeCurrHourIdx + 1]);
         if (idx >= 0 && Number.isFinite(r.hourly.temperature_2m[idx])) modelTemps[r.model] = r.hourly.temperature_2m[idx];
       }
+      // 僅供驗證比較，不影響畫面數值
+      const adv = radarAvailable && radarResult.advectedStats ? radarResult.advectedStats.slice(0, 6) : [];
+      const radarRaw = adv.length === 6 && adv.every(Boolean)
+        ? adv.reduce(function (a, x) { return a + x.meanRainMmHr * zrBiasFactor / 6; }, 0) : null;
+      const wxSt = cwaWxSum ? cwaWxSum.nearest.st : null;
+      const rainSt = cwaRainSum ? cwaRainSum.nearest.st : null;
       validation.snapshots.push({
+        wxId: wxSt ? wxSt.lat + "," + wxSt.lon : null, wxUsed: wxSt ? wxSt.obsMs : null,
+        rainId: rainSt ? rainSt.lat + "," + rainSt.lon : null,
+        alt: {
+          "畫面顯示值": next60MinRainMm,
+          "氣象署定量降水預報": cwaGrids && Number.isFinite(cwaGrids.qpfNext1Mm) ? cwaGrids.qpfNext1Mm : null,
+          "自家推算（未混官方）": preQpf60Mm,
+          "雷達外推（不打折）": radarRaw,
+          "雷達外推（有打折）": radarRaw === null ? null : radarRaw * surfaceVerificationFactor
+        },
         t: nowMs, lat: Math.round(lat * 100) / 100, lon: Math.round(lon * 100) / 100,
         temp: finalTemp, rain60: next60MinRainMm, pop: currentPopInt,
         slots: slots90m.map(function (sl) { return Math.round(sl.rateMmHr * 100) / 100; }),
