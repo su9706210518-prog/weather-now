@@ -2561,6 +2561,7 @@ async function runPipeline(lat, lon, locMeta) {
     const wetNow = currentRateMmHr >= 0.12;
     const firstWetIdx = slots90m.findIndex(function (sl) { return sl.rateMmHr >= 0.12; });
     if (!wetNow && firstWetIdx === -1) rainTrendText = "無";
+    else if (!wetNow && radarResult.overheadDbz === 0 && radarResult.etaMin === null) rainTrendText = firstWetIdx < 6 ? "1 小時內可能降雨" : "90 分鐘內可能降雨";
     else if (!wetNow) rainTrendText = "預計 " + clamp(firstWetIdx * 10 + 5, 1, 90) + " 分鐘後降水";
     else {
       const firstDryIdx = slots90m.findIndex(function (sl, idx) { return idx > 0 && sl.rateMmHr < 0.12; });
