@@ -362,6 +362,13 @@
 </div>
 <script>
 "use strict";
+// Cloudflare Worker 代理：氣象署／環境部資料經此取得，授權碼只存在
+// Worker 的 Secrets 裡，本檔案不含任何金鑰。留空則退回瀏覽器直連
+// （需自行填入下方授權碼或在畫面欄位儲存，但跨域多半被擋）。
+const PROXY_URL = "https://weather-proxy.su9706210518.workers.dev";
+function proxyBase() {
+  return String(PROXY_URL || "").trim().replace(/\/+$/, "");
+}
 function initWeather(deps) {
 let activeRunId = 0;
 let activeAbortController = null;
@@ -1619,7 +1626,7 @@ function renderCwaSection(cwa, rainSum, wxSum, utcOffsetSec) {
     return;
   }
   section.style.display = "block";
-  if (keyRow) keyRow.style.display = "block";
+  if (keyRow) keyRow.style.display = proxyBase() ? "none" : "block";
   statusEl.textContent = cwa.status === "no-key"
     ? "尚未設定 CWA 授權碼"
     : "CWA 測站資料取得失敗：" + (cwa.error || "未知錯誤");
@@ -1839,7 +1846,7 @@ function renderMoenvKeyRow(moenvObs) {
   const row = document.getElementById("moenv-key-row");
   const section = document.getElementById("cwa-section");
   if (!row) return;
-  const needKey = !moenvObs || moenvObs.status === "no-key" || moenvObs.status === "fetch-failed";
+  const needKey = !proxyBase() && (!moenvObs || moenvObs.status === "no-key" || moenvObs.status === "fetch-failed");
   row.style.display = needKey ? "block" : "none";
   if (needKey && section) section.style.display = "block";
 }
@@ -2747,7 +2754,7 @@ const CWA_API_KEY = "";
 // 方式二：留空，開啟網頁後在畫面欄位貼上儲存（存於瀏覽器本機）。
 // 注意：環境部 API 的 CORS 僅允許其自身網域，瀏覽器直連可能被擋；
 // 被擋時自動改用模式空品。Muse Space 版改由伺服器代理，無此限制。
-const MOENV_API_KEY="";
+const MOENV_API_KEY = "";
 function moenvStoredKey() {
   if (MOENV_API_KEY.trim()) return MOENV_API_KEY.trim();
   try { return (localStorage.getItem("moenv_api_key") || "").trim(); } catch (e) { return ""; }
@@ -2846,8 +2853,11 @@ function sampleCwaGrid(json, lat, lon) {
            obsMs: typeof dt === "string" ? Date.parse(dt) : null };
 }
 async function fetchCwaGridFile(dataset, key) {
-  const res = await fetch("https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/" + dataset +
-    "?Authorization=" + encodeURIComponent(key) + "&format=JSON");
+  const proxy = proxyBase();
+  const res = await fetch(proxy
+    ? proxy + "/cwa/fileapi/" + dataset
+    : "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/" + dataset +
+      "?Authorization=" + encodeURIComponent(key) + "&format=JSON");
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.json();
 }
@@ -2889,8 +2899,11 @@ function parseCwaStations(json, elementKey, build) {
   return out;
 }
 async function fetchCwaDatasetDirect(dataset, key) {
-  const res = await fetch("https://opendata.cwa.gov.tw/api/v1/rest/datastore/" + dataset +
-    "?Authorization=" + encodeURIComponent(key) + "&format=JSON");
+  const proxy = proxyBase();
+  const res = await fetch(proxy
+    ? proxy + "/cwa/datastore/" + dataset
+    : "https://opendata.cwa.gov.tw/api/v1/rest/datastore/" + dataset +
+      "?Authorization=" + encodeURIComponent(key) + "&format=JSON");
   if (res.status === 401 || res.status === 403) throw new Error("CWA 授權碼驗證失敗");
   if (!res.ok) throw new Error("CWA 服務回應異常（HTTP " + res.status + "）");
   return res.json();
@@ -2899,7 +2912,7 @@ async function fetchCwaDatasetDirect(dataset, key) {
 initWeather({
   fetchCwaObs: async function (lat, lon) {
     const key = cwaStoredKey();
-    if (!key) return { status: "no-key", error: null, rainStations: [], wxStations: [] };
+    if (!key && !proxyBase()) return { status: "no-key", error: null, rainStations: [], wxStations: [] };
     try {
       const pair = await Promise.all([
         fetchCwaDatasetDirect("O-A0002-001", key),
@@ -2927,10 +2940,13 @@ initWeather({
   },
   fetchMoenv: async function (lat, lon) {
     const key = moenvStoredKey();
-    if (!key) return { status: "no-key", stations: [] };
+    if (!key && !proxyBase()) return { status: "no-key", stations: [] };
     try {
-      const res = await fetch("https://data.moenv.gov.tw/api/v2/aqx_p_432?format=json&offset=0&limit=1000&api_key=" +
-        encodeURIComponent(key));
+      const proxy = proxyBase();
+      const res = await fetch(proxy
+        ? proxy + "/moenv/aqx_p_432"
+        : "https://data.moenv.gov.tw/api/v2/aqx_p_432?format=json&offset=0&limit=1000&api_key=" +
+          encodeURIComponent(key));
       if (!res.ok) throw new Error("HTTP " + res.status);
       const stations = parseMoenvStations(await res.json());
       return { status: stations.length ? "ok" : "fetch-failed",
@@ -2945,7 +2961,7 @@ initWeather({
   },
   fetchCwaGrids: async function (lat, lon) {
     const key = cwaStoredKey();
-    if (!key) return null;
+    if (!key && !proxyBase()) return null;
     const settled = await Promise.allSettled([
       fetchCwaGridFile("O-B0045-001", key),
       fetchCwaGridFile("F-B0046-001", key),
