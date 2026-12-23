@@ -1397,23 +1397,31 @@ function classifyAQI(aqi) {
   return { label: "危害", cls: "c-bad" };
 }
 
-function generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h, radarThreat) {
+function generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPopToday, radarThreat, aqi, pm10, pm25) {
   const parts = [];
-  if (apparentTempInt <= 12) parts.push("體感寒冷，建議穿著厚羽絨衣、羊毛大衣並搭配圍巾保暖");
-  else if (apparentTempInt <= 16) parts.push("體感偏冷，建議採洋蔥式穿法，外搭防風夾克或厚針織外套");
-  else if (apparentTempInt <= 20) parts.push("體感微涼舒適，建議長袖上衣搭配薄外套或針織衫");
-  else if (apparentTempInt <= 25) parts.push("體感溫和宜人，穿著輕便長袖或短袖搭配薄外搭即可");
-  else if (apparentTempInt <= 29) parts.push("體感偏熱，建議穿著透氣短袖與輕薄長褲/短褲");
-  else parts.push("體感炎熱，建議穿著排汗涼感衣物並注意補充水分與防曬");
+  if (apparentTempInt <= 9) parts.push("體感嚴寒，建議穿著厚羽絨衣或防風保暖大衣，並搭配圍巾、毛帽等配件，注意手腳保暖，並留意劇烈溫差對心血管的影響");
+  else if (apparentTempInt <= 12) parts.push("體感寒冷，建議穿著刷毛上衣或發熱衣等保暖內搭，外加羽絨衣或防風厚外套抵禦寒風，並方便進出室內穿脫");
+  else if (apparentTempInt <= 16) parts.push("體感偏冷，建議穿著長袖上衣，可搭配防風外套或厚針織外套，並內搭一件保暖背心兼顧輕便與核心保暖");
+  else if (apparentTempInt <= 19) parts.push("體感偏涼，建議穿著長袖上衣，並視情況搭配薄外套或針織衫");
+  else if (apparentTempInt <= 22) parts.push("體感涼爽舒適，建議穿著輕便長袖或短袖，早晚可視溫差增添薄外套");
+  else if (apparentTempInt <= 25) parts.push("體感溫和宜人，可單穿棉質短袖或輕薄長袖，享受輕便無負擔的穿著體驗");
+  else if (apparentTempInt <= 29) parts.push("體感偏熱，建議穿著透氣、寬鬆的短袖上衣，搭配輕薄長褲或短褲");
+  else if (apparentTempInt <= 32) parts.push("體感炎熱，建議穿著透氣、排汗的輕薄衣物，外出注意防曬並隨時補充水分");
+  else parts.push("體感酷熱，建議穿著涼感、排汗的輕薄衣物，避免長時間曝曬，盡量避免外出，注意補充水分，並嚴防中暑");
 
   if (windSpdInt >= 8) parts.push("目前風勢強勁，騎車或戶外活動務必加穿防風外層");
   else if (windSpdInt >= 5) parts.push("現場有一定風勢，建議備妥薄風衣避免吹風著涼");
 
   if (radarThreat) parts.push("雷達回波追蹤顯示降水系統正朝此處移動，出門請務必攜帶雨具");
   else if (hasRainSoon) parts.push("短時內有明顯降雨訊號，出門請務必攜帶雨具並穿著防滑防水鞋款");
-  else if (maxPop24h >= 40) parts.push("未來 24 小時最高降雨機率達 " + maxPop24h + "%，建議隨身攜帶摺疊傘備用");
-  else parts.push("近期降雨機率低，適合一般戶外行程");
+  else if (maxPopToday >= 40) parts.push("今天稍後最高降雨機率 " + maxPopToday + "%，建議隨身攜帶摺疊傘備用");
+  else parts.push("今天降雨機率不高");
 
+  // 空氣品質提醒：僅在特殊情況出現
+  const dust = pm10 !== null && pm25 !== null && pm10 >= 155 && pm25 / pm10 < 0.4;
+  if (aqi !== null && aqi >= 201) parts.push("空氣污染嚴重，盡量避免戶外活動，若必須外出，請務必配戴口罩");
+  else if (aqi !== null && aqi >= 151) parts.push("空氣品質不良，建議減少戶外活動並配戴口罩");
+  if (dust) parts.push("粗懸浮微粒偏高，可能有揚塵，外出請配戴口罩並保護眼睛");
   return parts.join("；") + "。";
 }
 
@@ -2233,6 +2241,7 @@ async function runPipeline(lat, lon, locMeta) {
     const tempCorrectionDelta = finalTemp - centerNode.current.temperature_2m;
     const hourlyEntries = [];
     let maxPop24h = 0;
+    let maxPopToday = 0; // 僅供穿衣建議：臺灣時間今天剩下的時段
     for (let offset = 1; offset <= 24; offset++) {
       const hIdx = safeCurrHourIdx + offset;
       if (hIdx >= centerNode.hourly.time.length) break;
@@ -2249,6 +2258,7 @@ async function runPipeline(lat, lon, locMeta) {
       const popRaw = ens && ens.pop !== null ? ens.pop : centerNode.hourly.precipitation_probability[hIdx];
       const popInt = Number.isFinite(popRaw) ? Math.round(clamp(popRaw, 0, 100)) : 0;
       if (popInt > maxPop24h) maxPop24h = popInt;
+      if (startLocal.toISOString().slice(0, 10) === new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10) && popInt > maxPopToday) maxPopToday = popInt;
       hourlyEntries.push({ twTimeLabel: twTimeLabel, estTempInt: estTempInt, weatherText: weatherText, popInt: popInt });
     }
 
@@ -2560,7 +2570,7 @@ async function runPipeline(lat, lon, locMeta) {
 
     const effectiveRadarThreat = Boolean(radarResult.hasThreat && (currentRateMmHr >= 0.3 || next60MinRainMm >= 0.8 || isPersistentOrganisedEcho));
     const hasRainSoon = currentRateMmHr >= 0.2 || slots90m.slice(0, 6).some(function (s) { return s.rateMmHr >= 0.2; }) || currentPopInt >= 55;
-    const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop24h, effectiveRadarThreat);
+    const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPopToday, effectiveRadarThreat, displayAqi, displayPm10, displayPm25);
 
     document.getElementById("val-clothing-advice").textContent = clothingAdvice;
     // 90-minute trend in the six specified formats.
