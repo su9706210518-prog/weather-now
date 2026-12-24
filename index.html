@@ -1409,13 +1409,20 @@ function generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPop
   else if (apparentTempInt <= 32) parts.push("體感炎熱，建議穿著透氣、排汗的輕薄衣物，外出注意防曬並隨時補充水分");
   else parts.push("體感酷熱，建議穿著涼感、排汗的輕薄衣物，避免長時間曝曬，盡量避免外出，注意補充水分，並嚴防中暑");
 
-  if (windSpdInt >= 8) parts.push("目前風勢強勁，騎車或戶外活動務必加穿防風外層");
+  if (windSpdInt >= 33) parts.push("目前出現極端強風，具高度破壞力，請立即留置於堅固室內並遠離門窗，切勿外出，並嚴防建築物受損或大型物體飛落");
+  else if (windSpdInt >= 25) parts.push("風勢極強，具致災風險，盡量避免戶外活動，若必須外出，請務必遠離招牌與路樹，並嚴防掉落物");
+  else if (windSpdInt >= 17) parts.push("風勢強勁，戶外活動請多加留意，行經路樹、招牌下請提高警覺，並小心高處掉落物");
+  else if (windSpdInt >= 8) parts.push("目前風勢強勁，戶外活動建議加穿防風外套");
   else if (windSpdInt >= 5) parts.push("現場有一定風勢，建議備妥薄風衣避免吹風著涼");
 
   if (radarThreat) parts.push("雷達回波追蹤顯示降水系統正朝此處移動，出門請務必攜帶雨具");
   else if (hasRainSoon) parts.push("短時內有明顯降雨訊號，出門請務必攜帶雨具並穿著防滑防水鞋款");
   else if (maxPopToday >= 40) parts.push("今天稍後最高降雨機率 " + maxPopToday + "%，建議隨身攜帶摺疊傘備用");
-  else parts.push("今天降雨機率不高");
+  else {
+    // 強風、空污或揚塵時，不建議戶外行程
+    const unsafe = windSpdInt >= 17 || (aqi !== null && aqi >= 151) || (pm10 !== null && pm25 !== null && pm10 >= 155 && pm25 / pm10 < 0.4);
+    parts.push(unsafe ? "今天降雨機率不高" : "今天降雨機率不高，適合一般戶外行程");
+  }
 
   // 空氣品質提醒：僅在特殊情況出現
   const dust = pm10 !== null && pm25 !== null && pm10 >= 155 && pm25 / pm10 < 0.4;
