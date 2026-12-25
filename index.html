@@ -1239,7 +1239,7 @@ async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindS
       const overheadThreat = !stronger && overheadDbz >= 38 && overheadStats.strongFraction >= 0.30 && persistence >= 0.65;
       return Object.assign({}, base, {
         summary: "雷達回波: " + displayPeak + " dBZ" + trendLabel + (shown
-          ? "，上游 " + shown.km + "km 較強回波(" + Math.round(shown.dbz) + " dBZ)預計約 " + etaFor(shown.km) + " 分鐘後移入"
+          ? "，上游 " + shown.km + "km 有較強回波(" + Math.round(shown.dbz) + " dBZ)預計約 " + etaFor(shown.km) + " 分鐘後移入"
           : "，周邊有降水回波") + ageNote,
         hasThreat: upstreamThreat || overheadThreat,
         overheadDbz: overheadDbz,
@@ -1252,7 +1252,7 @@ async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindS
     }
     const hasCell = nearestCellDist !== null;
     return Object.assign({}, base, {
-      summary: (approach ? "雷達回波: 0 dBZ，上游 " + approach.km + "km 有回波(" + Math.round(approach.dbz) + " dBZ)預計約 " + etaFor(approach.km) + " 分鐘後逼近"
+      summary: (approach ? "雷達回波: 0 dBZ，上游 " + approach.km + "km 有回波(" + Math.round(approach.dbz) + " dBZ)預計約 " + etaFor(approach.km) + " 分鐘後移入"
         : "雷達回波: 0 dBZ，上游及周邊無明顯降水回波") + ageNote,
       hasThreat: threat !== null && etaFor(threat.km) <= 45 && persistence >= 0.65,
       overheadDbz: 0,
