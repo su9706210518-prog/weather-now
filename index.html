@@ -1221,8 +1221,6 @@ async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindS
 
     const baseConfidence = clamp(overheadStats.confidence * (0.65 + 0.35 * persistence), 0.15, 1);
     const displayPeak = Math.round(overheadStats.robustPeakDbz);
-    const classify = function (overheadDbz, overheadStats) {
-    const displayPeak = Math.round(overheadStats.robustPeakDbz);
     const persistentStrong = overheadDbz >= 42 && overheadStats.strongFraction >= 0.35 && persistence >= 0.6;
     const trendLabel = growthDbzPer10m >= 1.8 ? "（增強中）" : (growthDbzPer10m <= -1.8 ? "（減弱中）" : "");
     const ageNote = "";
@@ -1264,14 +1262,6 @@ async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindS
       approachEtaMin: approach ? etaFor(approach.km) : null,
       confidence: hasCell ? baseConfidence * 0.85 : baseConfidence
     });
-    };
-    const result = classify(overheadDbz, overheadStats);
-    // 只供顯示與判斷；雨量計算仍用原本的 result
-    result.judge = function (values) {
-      const st = summarizeRadarPatch(values, zrCfg);
-      return st ? classify(st.robustPeakDbz, st) : result;
-    };
-    return result;
   } catch (e) {
     if (e && e.name === "AbortError") throw e;
     console.warn("Radar analysis skipped:", e);
@@ -2505,9 +2495,6 @@ async function runPipeline(lat, lon, locMeta) {
     // CWA QPESUMS grids (O-B0045-001 past-1h QPE, F-B0046-001 next-1h
     // QPF, O-A0059-001 dBZ) via deps; null when unavailable/CORS-blocked.
     const cwaGrids = await cwaGridsPromise;
-    // 氣象署回波夠新（20 分鐘內）才採用，否則沿用 RainViewer
-    const cwaEcho = cwaGrids && cwaGrids.echo && Math.abs(Date.now() - cwaGrids.echo.obsMs) <= 20 * 60000 ? cwaGrids.echo : null;
-    const judged = cwaEcho && radarResult.judge ? radarResult.judge(cwaEcho.values) : radarResult;
     if (runId !== activeRunId) return;
     const baseStartMs = Math.floor(nowMs / 60000) * 60000;
 
@@ -2606,14 +2593,14 @@ async function runPipeline(lat, lon, locMeta) {
     const rateProb = clamp(1 - Math.exp(-peakRate60m / 2.6), 0, 1) * 100;
     const nowcastProb = wetRatio * 65 + rateProb * 0.35;
     const radarSignalProb = radarAvailable
-      ? clamp((judged.overheadDbz >= 20 ? 45 + (judged.overheadDbz - 20) * 1.4 : 0) * persistence, 0, 95)
+      ? clamp((radarResult.overheadDbz >= 20 ? 45 + (radarResult.overheadDbz - 20) * 1.4 : 0) * persistence, 0, 95)
       : 0;
     let currentPopInt = Math.round(clamp(
       (hourlyBasePop * 0.35 + nowcastProb * 0.45 + radarSignalProb * 0.20) * calibration.probFactor, 0, 99));
     if (currentRateMmHr >= 0.15) currentPopInt = Math.max(currentPopInt, 75);
     else if (next60MinRainMm > 0.1) currentPopInt = Math.max(currentPopInt, 60);
 
-    const effectiveRadarThreat = Boolean(judged.hasThreat && (currentRateMmHr >= 0.3 || next60MinRainMm >= 0.8 || isPersistentOrganisedEcho));
+    const effectiveRadarThreat = Boolean(radarResult.hasThreat && (currentRateMmHr >= 0.3 || next60MinRainMm >= 0.8 || isPersistentOrganisedEcho));
     const hasRainSoon = currentRateMmHr >= 0.2 || slots90m.slice(0, 6).some(function (s) { return s.rateMmHr >= 0.2; }) || currentPopInt >= 55;
     const clothingAdvice = generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPopToday, effectiveRadarThreat, displayAqi, displayPm10, displayPm25);
 
@@ -2623,7 +2610,7 @@ async function runPipeline(lat, lon, locMeta) {
     const wetNow = currentRateMmHr >= 0.12;
     const firstWetIdx = slots90m.findIndex(function (sl) { return sl.rateMmHr >= 0.12; });
     if (!wetNow && firstWetIdx === -1) rainTrendText = "無";
-    else if (!wetNow && judged.overheadDbz === 0 && judged.approachEtaMin === null) rainTrendText = firstWetIdx < 6 ? "1 小時內可能降雨" : "90 分鐘內可能降雨";
+    else if (!wetNow && radarResult.overheadDbz === 0 && radarResult.approachEtaMin === null) rainTrendText = firstWetIdx < 6 ? "1 小時內可能降雨" : "90 分鐘內可能降雨";
     else if (!wetNow) rainTrendText = "預計 " + clamp(firstWetIdx * 10 + 5, 1, 90) + " 分鐘後降水";
     else {
       const firstDryIdx = slots90m.findIndex(function (sl, idx) { return idx > 0 && sl.rateMmHr < 0.12; });
@@ -2641,7 +2628,7 @@ async function runPipeline(lat, lon, locMeta) {
     document.getElementById("val-rain-intensity").textContent = currentIntensityText;
     document.getElementById("val-daily-rain").textContent = dailyAccumMm.toFixed(1);
     document.getElementById("val-next-60m-rain").textContent = next60MinRainMm.toFixed(1);
-    document.getElementById("val-radar-summary").textContent = judged.summary;
+    document.getElementById("val-radar-summary").textContent = radarResult.summary;
 
     const list90El = document.getElementById("list-nowcast-90m");
     const frag90 = document.createDocumentFragment();
@@ -2907,35 +2894,6 @@ function sampleCwaGrid(json, lat, lon) {
   return { mean: sum / count, peak: peak,
            obsMs: typeof dt === "string" ? Date.parse(dt) : null };
 }
-// 氣象署雷達：網格為 TWD67；-99 是無回波，-999 是無覆蓋（不可當成無雨）
-function sampleCwaEcho(json, lat, lon) {
-  const params = findGridParams(json, 0);
-  const content = findGridContent(json, 0);
-  if (!params || !content) return null;
-  const res = Number(params.GridResolution);
-  const nx = parseInt(params.GridDimensionX, 10), ny = parseInt(params.GridDimensionY, 10);
-  const obsMs = Date.parse(params.DateTime);
-  const cx = Math.round((lon - 0.0081 - Number(params.StartPointLongitude)) / res);
-  const cy = Math.round((lat + 0.0018 - Number(params.StartPointLatitude)) / res);
-  if (![res, cx, cy, obsMs].every(Number.isFinite) || !(res > 0)) return null;
-  const cells = content.split(",");
-  if (cells.length < nx * ny) return null;
-  // 與原本頭頂取樣相近的範圍（中心四周約 4.5 公里）
-  const ry = Math.round(4.5 / (res * 111)), rx = Math.round(4.5 / (res * 111 * Math.cos(lat * Math.PI / 180)));
-  const values = [];
-  let total = 0;
-  for (let dy = -ry; dy <= ry; dy++) {
-    for (let dx = -rx; dx <= rx; dx++) {
-      total++;
-      const x = cx + dx, y = cy + dy;
-      if (x < 0 || x >= nx || y < 0 || y >= ny) continue;
-      const v = Number(cells[y * nx + x]);
-      if (!Number.isFinite(v) || v <= -999) continue;
-      values.push(Math.max(0, v));
-    }
-  }
-  return values.length / total >= 0.8 ? { values: values, obsMs: obsMs } : null;
-}
 async function fetchCwaGridFile(dataset, key) {
   const proxy = proxyBase();
   const res = await fetch(proxy
@@ -3048,18 +3006,15 @@ initWeather({
     if (!key && !proxyBase()) return null;
     const settled = await Promise.allSettled([
       fetchCwaGridFile("O-B0045-001", key),
-      fetchCwaGridFile("F-B0046-001", key),
-      fetchCwaGridFile("O-A0059-001", key)
+      fetchCwaGridFile("F-B0046-001", key)
     ]);
     const qpe = settled[0].status === "fulfilled" ? sampleCwaGrid(settled[0].value, lat, lon) : null;
     const qpf = settled[1].status === "fulfilled" ? sampleCwaGrid(settled[1].value, lat, lon) : null;
-    const echo = settled[2].status === "fulfilled" ? sampleCwaEcho(settled[2].value, lat, lon) : null;
-    if (!qpe && !qpf && !echo) return null;
+    if (!qpe && !qpf) return null;
     return {
       qpePast1Mm: qpe ? qpe.mean : null,
       qpfNext1Mm: qpf ? qpf.mean : null,
-      echo: echo,
-      obsMs: (qpf && qpf.obsMs) || (qpe && qpe.obsMs) || (echo && echo.obsMs) || null
+      obsMs: (qpf && qpf.obsMs) || (qpe && qpe.obsMs) || null
     };
   },
   saveCwaKey: async function (key) {
