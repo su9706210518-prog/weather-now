@@ -1424,15 +1424,15 @@ function classifyAQI(aqi) {
 
 function generateClothingAdvice(apparentTempInt, windSpdInt, hasRainSoon, maxPopToday, radarThreat, aqi, pm10, pm25) {
   const parts = [];
-  if (apparentTempInt <= 9) parts.push("體感嚴寒，建議穿著厚羽絨衣或防風保暖大衣，並搭配圍巾、毛帽等配件，注意手腳保暖，並留意劇烈溫差對心血管的影響");
-  else if (apparentTempInt <= 12) parts.push("體感寒冷，建議穿著刷毛上衣或發熱衣等保暖內搭，外加羽絨衣或防風厚外套抵禦寒風，並方便進出室內穿脫");
-  else if (apparentTempInt <= 16) parts.push("體感偏冷，建議穿著長袖上衣，可搭配防風外套或厚針織外套，並內搭一件保暖背心兼顧輕便與核心保暖");
-  else if (apparentTempInt <= 19) parts.push("體感偏涼，建議穿著長袖上衣，並視情況搭配薄外套或針織衫");
+  if (apparentTempInt <= 9) parts.push("體感嚴寒，建議穿著厚羽絨衣或防風保暖大衣，並搭配圍巾、毛帽等配件，注意手腳保暖及劇烈溫差對心血管的影響");
+  else if (apparentTempInt <= 12) parts.push("體感寒冷，建議穿著刷毛上衣或發熱衣等保暖內搭，外加羽絨衣或防風外套以抵禦寒風");
+  else if (apparentTempInt <= 16) parts.push("體感偏冷，建議穿著長袖上衣，外搭防風或保暖外套，並內搭背心，兼顧輕便與核心溫暖");
+  else if (apparentTempInt <= 19) parts.push("體感偏涼，建議穿著長袖上衣，並視情況搭配風衣或薄外套");
   else if (apparentTempInt <= 22) parts.push("體感涼爽舒適，建議穿著輕便長袖或短袖，早晚可視溫差增添薄外套");
-  else if (apparentTempInt <= 25) parts.push("體感溫和宜人，可單穿棉質短袖或輕薄長袖，享受輕便無負擔的穿著體驗");
+  else if (apparentTempInt <= 25) parts.push("體感溫和宜人，單穿棉質短袖或輕薄長袖即可");
   else if (apparentTempInt <= 29) parts.push("體感偏熱，建議穿著透氣、寬鬆的短袖上衣，搭配輕薄長褲或短褲");
-  else if (apparentTempInt <= 32) parts.push("體感炎熱，建議穿著透氣、排汗的輕薄衣物，外出注意防曬並隨時補充水分");
-  else parts.push("體感酷熱，建議穿著涼感、排汗的輕薄衣物，避免長時間曝曬，盡量避免外出，注意補充水分，並嚴防中暑");
+  else if (apparentTempInt <= 32) parts.push("體感炎熱，建議穿著透氣、排汗的輕薄衣物，外出注意防曬，並適時補水");
+  else parts.push("體感酷熱，建議穿著涼感、排汗的輕薄衣物，盡量減少戶外活動與長時間曝曬，注意補充水分，並嚴防中暑");
 
   if (windSpdInt >= 33) parts.push("目前出現極端強風，具高度破壞力，請立即留置於堅固室內並遠離門窗，切勿外出，並嚴防建築物受損或大型物體飛落");
   else if (windSpdInt >= 25) parts.push("風勢極強，具致災風險，盡量避免戶外活動，若必須外出，請務必遠離招牌與路樹，並嚴防掉落物");
