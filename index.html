@@ -1135,7 +1135,7 @@ async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindS
       motionConfidence = clamp((motionConfidenceSum / motionVectors.length) * mosaicConfidence * Math.exp(-meanUnc / 8), 0.1, 0.95);
     }
 
-    const radarStationary = motionVectors.length > 0 && motionVectors.every(function (m) { return m.isStationary; });
+    const radarStationary = motionVectors.length > 0 && motionVectors.every(function (m) { return m.stationary; });
     const radarMotionWeight = motionVectors.length ? (radarStationary ? 0.9 : clamp(0.45 + 0.40 * motionConfidence, 0.45, 0.85)) : 0;
     const motionU = radarU * radarMotionWeight + modelU * (1 - radarMotionWeight);
     const motionV = radarV * radarMotionWeight + modelV * (1 - radarMotionWeight);
