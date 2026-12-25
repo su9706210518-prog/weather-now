@@ -1206,14 +1206,17 @@ async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindS
 
     let nearestCellDist = null, nearestCellDbz = 0, scanIncomplete = false;
     const scanAngles = [scanBearingDeg - 30, scanBearingDeg - 15, scanBearingDeg, scanBearingDeg + 15, scanBearingDeg + 30];
+    let approach = null, threat = null;
     for (let dKm = 4; dKm <= 32; dKm += 2) {
       let maxAtDist = 0;
       for (let a = 0; a < scanAngles.length; a++) {
         const val = sampleRobustDbzAtOffsetKm(dKm, scanAngles[a], 4);
-        if (val === null) { scanIncomplete = true; continue; }
+        if (val === null) { if (nearestCellDist === null) scanIncomplete = true; continue; }
         if (val > maxAtDist) maxAtDist = val;
       }
-      if (maxAtDist >= 30) { nearestCellDist = dKm; nearestCellDbz = maxAtDist; break; }
+      if (approach === null && maxAtDist >= 25) approach = { km: dKm, dbz: maxAtDist };
+      if (nearestCellDist === null && maxAtDist >= 30) { nearestCellDist = dKm; nearestCellDbz = maxAtDist; }
+      if (maxAtDist >= 38) { threat = { km: dKm, dbz: maxAtDist }; break; }
     }
 
     const baseConfidence = clamp(overheadStats.confidence * (0.65 + 0.35 * persistence), 0.15, 1);
@@ -1223,20 +1226,42 @@ async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindS
     const ageNote = "";
 
     if (persistentStrong) {
-      return { summary: "雷達回波: " + displayPeak + " dBZ" + trendLabel + "，頭頂正有強對流降水回波" + ageNote, hasThreat: true, overheadDbz: overheadDbz, incomingDbz: overheadDbz, overheadStats: overheadStats, incomingStats: overheadStats, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: 0, confidence: baseConfidence, persistence: persistence, growthDbzPer10m: growthDbzPer10m, zrCfg: zrCfg, frameAgeMin: frameAgeMin, coverageKnown: coverageKnown };
+      return { summary: "雷達回波: " + displayPeak + " dBZ" + trendLabel + "，頭頂正有強對流降水回波" + ageNote, hasThreat: true, overheadDbz: overheadDbz, incomingDbz: overheadDbz, overheadStats: overheadStats, incomingStats: overheadStats, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, approachEtaMin: 0, etaMin: 0, confidence: baseConfidence, persistence: persistence, growthDbzPer10m: growthDbzPer10m, zrCfg: zrCfg, frameAgeMin: frameAgeMin, coverageKnown: coverageKnown };
     }
+    // etaMin／incomingDbz／incomingStats 沿用 30 dBZ（雨量計算用）；approachEtaMin 用 25 dBZ（顯示用）
+    const etaFor = function (km) { return Math.max(1, Math.round(km * 1000 / effectiveSpeedMs / 60 - frameAgeMin)); };
+    const base = { overheadStats: overheadStats, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, persistence: persistence, growthDbzPer10m: growthDbzPer10m, zrCfg: zrCfg, frameAgeMin: frameAgeMin, coverageKnown: coverageKnown };
     if (overheadDbz >= zrCfg.minEchoDbz) {
-      if (nearestCellDist !== null && nearestCellDbz > overheadDbz + 8) {
-        const etaMin = Math.max(1, Math.round(nearestCellDist * 1000 / effectiveSpeedMs / 60 - frameAgeMin));
-        return { summary: "雷達回波: " + displayPeak + " dBZ" + trendLabel + "，上游 " + nearestCellDist + "km 較強回波(" + Math.round(nearestCellDbz) + " dBZ)預計約 " + etaMin + " 分鐘後移入" + ageNote, hasThreat: nearestCellDbz >= 38 && persistence >= 0.6, overheadDbz: overheadDbz, incomingDbz: nearestCellDbz, overheadStats: overheadStats, incomingStats: sampleRadarPatchAtOffsetKm(nearestCellDist, scanBearingDeg, 4), advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: etaMin, confidence: baseConfidence, persistence: persistence, growthDbzPer10m: growthDbzPer10m, zrCfg: zrCfg, frameAgeMin: frameAgeMin, coverageKnown: coverageKnown };
-      }
-      return { summary: "雷達回波: " + displayPeak + " dBZ" + trendLabel + "，周邊有降水回波" + ageNote, hasThreat: overheadDbz >= 38 && overheadStats.strongFraction >= 0.30 && persistence >= 0.65, overheadDbz: overheadDbz, incomingDbz: overheadDbz, overheadStats: overheadStats, incomingStats: overheadStats, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: 0, confidence: baseConfidence, persistence: persistence, growthDbzPer10m: growthDbzPer10m, zrCfg: zrCfg, frameAgeMin: frameAgeMin, coverageKnown: coverageKnown };
+      const stronger = nearestCellDist !== null && nearestCellDbz > overheadDbz + 8;
+      const shown = approach !== null && approach.dbz > overheadDbz + 8 ? approach
+        : (stronger ? { km: nearestCellDist, dbz: nearestCellDbz } : null);
+      const upstreamThreat = threat !== null && threat.dbz > overheadDbz + 8 && persistence >= 0.6;
+      const overheadThreat = !stronger && overheadDbz >= 38 && overheadStats.strongFraction >= 0.30 && persistence >= 0.65;
+      return Object.assign({}, base, {
+        summary: "雷達回波: " + displayPeak + " dBZ" + trendLabel + (shown
+          ? "，上游 " + shown.km + "km 較強回波(" + Math.round(shown.dbz) + " dBZ)預計約 " + etaFor(shown.km) + " 分鐘後移入"
+          : "，周邊有降水回波") + ageNote,
+        hasThreat: upstreamThreat || overheadThreat,
+        overheadDbz: overheadDbz,
+        incomingDbz: stronger ? nearestCellDbz : overheadDbz,
+        incomingStats: stronger ? sampleRadarPatchAtOffsetKm(nearestCellDist, scanBearingDeg, 4) : overheadStats,
+        etaMin: stronger ? etaFor(nearestCellDist) : 0,
+        approachEtaMin: shown ? etaFor(shown.km) : 0,
+        confidence: baseConfidence
+      });
     }
-    if (nearestCellDist !== null) {
-      const etaMin = Math.max(1, Math.round(nearestCellDist * 1000 / effectiveSpeedMs / 60 - frameAgeMin));
-      return { summary: "雷達回波: 0 dBZ，上游 " + nearestCellDist + "km 有回波(" + Math.round(nearestCellDbz) + " dBZ)預計約 " + etaMin + " 分鐘後逼近" + ageNote, hasThreat: nearestCellDbz >= 38 && etaMin <= 45 && persistence >= 0.65, overheadDbz: 0, incomingDbz: nearestCellDbz, overheadStats: overheadStats, incomingStats: sampleRadarPatchAtOffsetKm(nearestCellDist, scanBearingDeg, 4), advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: etaMin, confidence: baseConfidence * 0.85, persistence: persistence, growthDbzPer10m: growthDbzPer10m, zrCfg: zrCfg, frameAgeMin: frameAgeMin, coverageKnown: coverageKnown };
-    }
-    return { summary: "雷達回波: 0 dBZ，上游及周邊無明顯降水回波" + ageNote, hasThreat: false, overheadDbz: 0, incomingDbz: 0, overheadStats: overheadStats, incomingStats: null, advectedStats: advectedStats, echoTrendFactor: echoTrendFactor, etaMin: null, confidence: baseConfidence, persistence: persistence, growthDbzPer10m: growthDbzPer10m, zrCfg: zrCfg, frameAgeMin: frameAgeMin, coverageKnown: coverageKnown };
+    const hasCell = nearestCellDist !== null;
+    return Object.assign({}, base, {
+      summary: (approach ? "雷達回波: 0 dBZ，上游 " + approach.km + "km 有回波(" + Math.round(approach.dbz) + " dBZ)預計約 " + etaFor(approach.km) + " 分鐘後逼近"
+        : "雷達回波: 0 dBZ，上游及周邊無明顯降水回波") + ageNote,
+      hasThreat: threat !== null && etaFor(threat.km) <= 45 && persistence >= 0.65,
+      overheadDbz: 0,
+      incomingDbz: hasCell ? nearestCellDbz : 0,
+      incomingStats: hasCell ? sampleRadarPatchAtOffsetKm(nearestCellDist, scanBearingDeg, 4) : null,
+      etaMin: hasCell ? etaFor(nearestCellDist) : null,
+      approachEtaMin: approach ? etaFor(approach.km) : null,
+      confidence: hasCell ? baseConfidence * 0.85 : baseConfidence
+    });
   } catch (e) {
     if (e && e.name === "AbortError") throw e;
     console.warn("Radar analysis skipped:", e);
@@ -2585,7 +2610,7 @@ async function runPipeline(lat, lon, locMeta) {
     const wetNow = currentRateMmHr >= 0.12;
     const firstWetIdx = slots90m.findIndex(function (sl) { return sl.rateMmHr >= 0.12; });
     if (!wetNow && firstWetIdx === -1) rainTrendText = "無";
-    else if (!wetNow && radarResult.overheadDbz === 0 && radarResult.etaMin === null) rainTrendText = firstWetIdx < 6 ? "1 小時內可能降雨" : "90 分鐘內可能降雨";
+    else if (!wetNow && radarResult.overheadDbz === 0 && radarResult.approachEtaMin === null) rainTrendText = firstWetIdx < 6 ? "1 小時內可能降雨" : "90 分鐘內可能降雨";
     else if (!wetNow) rainTrendText = "預計 " + clamp(firstWetIdx * 10 + 5, 1, 90) + " 分鐘後降水";
     else {
       const firstDryIdx = slots90m.findIndex(function (sl, idx) { return idx > 0 && sl.rateMmHr < 0.12; });
