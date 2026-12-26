@@ -1736,6 +1736,7 @@ function scoreSnapshots(v, wx, rain, nowMs) {
   // 只用時段相符、同一測站的觀測評分；對不上就不評
   let changed = false;
   const st = v.stats;
+  if (st.cmpV !== 2) { st.cmp = {}; st.cmpV = 2; changed = true; }
   const obsT = wx && wx.temp !== null ? wx.nearest.st.obsMs : null;
   const g = rain && rain.nearest.dist <= 5 && rain.nearest.past1 !== null ? rain.nearest : null;
   for (const snap of v.snapshots) {
@@ -1757,7 +1758,7 @@ function scoreSnapshots(v, wx, rain, nowMs) {
       st.rainAbs += Math.abs(snap.rain60 - g.past1);
       st.brier += Math.pow((snap.pop || 0)/100 - (wet ? 1 : 0), 2); st.brierN++;
       st.cmp = st.cmp || {};
-      for (const k of Object.keys(snap.alt || {})) {
+      for (const k of Object.keys(snap.cmpV === 2 && snap.alt || {})) {
         const f = snap.alt[k];
         if (!Number.isFinite(f)) continue;
         const c = st.cmp[k] || (st.cmp[k] = { n: 0, abs: 0, hit: 0, miss: 0, fa: 0, dry: 0 });
@@ -2658,7 +2659,7 @@ async function runPipeline(lat, lon, locMeta) {
       const rainSt = cwaRainSum ? cwaRainSum.nearest.st : null;
       validation.snapshots.push({
         wxId: wxSt ? wxSt.lat + "," + wxSt.lon : null, wxUsed: wxSt ? wxSt.obsMs : null,
-        rainId: rainSt ? rainSt.lat + "," + rainSt.lon : null,
+        rainId: rainSt ? rainSt.lat + "," + rainSt.lon : null, cmpV: 2,
         alt: {
           "畫面顯示值": next60MinRainMm,
           "氣象署定量降水預報": cwaGrids && Number.isFinite(cwaGrids.qpfNext1Mm) ? cwaGrids.qpfNext1Mm : null,
@@ -2873,8 +2874,9 @@ function sampleCwaGrid(json, lat, lon) {
   const nx = parseInt(params.GridDimensionX, 10);
   const ny = parseInt(params.GridDimensionY, 10);
   if (![startLon, startLat, res].every(Number.isFinite) || !(nx > 0) || !(ny > 0) || res <= 0) return null;
-  const cx = Math.round((lon - startLon) / res);
-  const cy = Math.round((lat - startLat) / res);
+  // 網格為 TWD67，定位座標為 WGS84
+  const cx = Math.round((lon - 0.0081 - startLon) / res);
+  const cy = Math.round((lat + 0.0018 - startLat) / res);
   if (cx < 0 || cx >= nx || cy < 0 || cy >= ny) return null;
   const values = content.split(",");
   if (values.length < nx * ny) return null;
@@ -3013,7 +3015,7 @@ initWeather({
     if (!qpe && !qpf) return null;
     return {
       qpePast1Mm: qpe ? qpe.mean : null,
-      qpfNext1Mm: qpf ? qpf.mean : null,
+      qpfNext1Mm: qpf && Number.isFinite(qpf.obsMs) && Date.now() - qpf.obsMs <= 30 * 60000 ? qpf.mean : null,
       obsMs: (qpf && qpf.obsMs) || (qpe && qpe.obsMs) || null
     };
   },
