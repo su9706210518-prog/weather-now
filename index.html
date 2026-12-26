@@ -2735,8 +2735,10 @@ async function runPipeline(lat, lon, locMeta) {
     for (let i = 0; i < slots90m.length; i++) {
       const s = slots90m[i];
       const li = document.createElement("li");
-      if (s.intensityText !== "無降水") li.className = "wet";
-      li.textContent = s.rangeLabel + "，" + s.intensityText;
+      // 與降雨趨勢共用 0.12 mm/h 門檻
+      const listText = s.rateMmHr < 0.12 ? "無降水" : s.intensityText;
+      if (listText !== "無降水") li.className = "wet";
+      li.textContent = s.rangeLabel + "，" + listText;
       frag90.appendChild(li);
     }
     list90El.innerHTML = "";
