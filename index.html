@@ -1260,6 +1260,7 @@ async function analyzeRadarDbzDualFrame(lat, lon, fallbackWindDeg, fallbackWindS
       incomingStats: hasCell ? sampleRadarPatchAtOffsetKm(nearestCellDist, scanBearingDeg, 4) : null,
       etaMin: hasCell ? etaFor(nearestCellDist) : null,
       approachEtaMin: approach ? etaFor(approach.km) : null,
+      approachDbz: approach ? approach.dbz : null,
       confidence: hasCell ? baseConfidence * 0.85 : baseConfidence
     });
   } catch (e) {
@@ -1755,6 +1756,7 @@ function scoreSnapshots(v, wx, rain, nowMs) {
         Math.abs(g.st.obsMs - (snap.t + 3600000)) <= 5*60000 && Number.isFinite(snap.rain60)) {
       snap.scored = true; changed = true;
       const wet = g.past1 > 0.1;
+      tuneScore(st, snap, g.past1);
       st.rainAbs += Math.abs(snap.rain60 - g.past1);
       st.brier += Math.pow((snap.pop || 0)/100 - (wet ? 1 : 0), 2); st.brierN++;
       st.cmp = st.cmp || {};
@@ -1770,6 +1772,94 @@ function scoreSnapshots(v, wx, rain, nowMs) {
   if (changed) saveValidation(v);
   return v;
 }
+// ===== 自動調整：官方預報比重 w（30–70%）與打折幅度 s（0–1），分季節累積 =====
+const W_C = [0.30, 0.40, 0.55, 0.70], S_C = [0, 0.5, 1];
+function seasonOf(ms) {
+  const m = new Date(ms + 8 * 3600000).getUTCMonth() + 1;
+  return m >= 10 || m <= 3 ? "東北季風期" : m <= 4 ? "春季" : m <= 6 ? "梅雨期" : "夏季";
+}
+function newScore() { return { n: 0, pen: 0, abs: 0, big: 0 }; }
+function addScore(c, f, obs) {
+  const wet = obs > 0.1, said = f > 0.1;
+  c.n++; c.abs += Math.abs(f - obs);
+  if (said && !wet) c.pen += 1.5;
+  if (!said && wet) { c.pen += obs >= 10 ? 6 : obs >= 2 ? 3 : 1; if (obs >= 10) c.big++; }
+}
+function tuneState(st, season) {
+  st.tune = st.tune || {};
+  return st.tune[season] || (st.tune[season] = { w: 0.55, s: 1, wet: 0, days: [], day: "", cand: {}, live: newScore(), def: newScore(), liveWet: 0, reverts: 0 });
+}
+function tuneScore(st, snap, obs) {
+  const t = snap.tc;
+  if (!t) return;
+  const T = tuneState(st, t.season), day = new Date(snap.t + 8 * 3600000).toISOString().slice(0, 10);
+  Object.keys(t.cand).forEach(function (k) { addScore(T.cand[k] || (T.cand[k] = newScore()), t.cand[k], obs); });
+  addScore(T.live, t.live, obs); addScore(T.def, t.def, obs);
+  if (obs > 0.1) { T.wet++; T.liveWet++; if (T.days.indexOf(day) < 0 && T.days.length < 30) T.days.push(day); }
+  // 調整後表現比原設定差就退回
+  if ((T.w !== 0.55 || T.s !== 1) && (T.live.big > T.def.big || (T.liveWet >= 10 && T.live.pen > T.def.pen * 1.05))) {
+    T.w = 0.55; T.s = 1; T.wet = 0; T.days = []; T.cand = {}; T.live = newScore(); T.def = newScore(); T.liveWet = 0; T.reverts++;
+  }
+}
+function tuneCurrent(v, nowMs) {
+  const season = seasonOf(nowMs), T = tuneState(v.stats, season);
+  const today = new Date(nowMs + 8 * 3600000).toISOString().slice(0, 10);
+  if (T.wet >= 30 && T.days.length >= 5 && T.day !== today) {
+    // 單月調比重、雙月調打折，一次只動一個
+    const isW = (new Date(nowMs + 8 * 3600000).getUTCMonth() + 1) % 2 === 1;
+    const list = isW ? W_C : S_C, prefix = isW ? "w" : "s", base = T.cand[prefix + (isW ? 0.55 : 1)];
+    let best = null, bestV = null;
+    list.forEach(function (x) {
+      const c = T.cand[prefix + x];
+      if (!c || !base || c.n < base.n * 0.8 || c.big / c.n > base.big / base.n) return;
+      if (!best || c.pen / c.n < best.pen / best.n) { best = c; bestV = x; }
+    });
+    if (best && best.pen / best.n < (base.pen / base.n) * 0.95) {
+      const key = isW ? "w" : "s", step = isW ? 0.02 : 0.05, old = T[key];
+      T[key] = Math.round((old + clamp(bestV - old, -step, step)) * 100) / 100;
+      if (T[key] !== old && old === (isW ? 0.55 : 1) && (isW ? T.s === 1 : T.w === 0.55)) { T.live = newScore(); T.def = newScore(); T.liveWet = 0; }
+    }
+    T.day = today; saveValidation(v);
+  }
+  return { season: season, w: T.w, s: T.s };
+}
+// ===== 回波紀錄：供日後判斷 25／38 dBZ，只記錄、不調整 =====
+const ECHO_KEY = "wx_echo_log_v1";
+function loadEcho() {
+  try { const e = JSON.parse(localStorage.getItem(ECHO_KEY)); if (e && e.done) return e; } catch (x) { /* ignore */ }
+  return { open: null, done: [] };
+}
+function logEcho(radar, rain, nowMs) {
+  if (!rain || rain.nearest.dist > 5 || !Number.isFinite(rain.past10Mm)) return;
+  const e = loadEcho(), id = rain.nearest.st.lat + "," + rain.nearest.st.lon, o = e.open, obsMs = rain.nearest.st.obsMs;
+  if (o) {
+    if (o.id !== id || nowMs - o.seen > 20 * 60000) e.open = null; // 換地點或中斷，不列入
+    else {
+      o.seen = nowMs;
+      if (rain.past10Mm > 0 && obsMs > o.t) { o.delay = Math.round((obsMs - o.t) / 60000); o.mm = rain.past10Mm; e.done.push(o); e.open = null; }
+      else if (obsMs - o.t > 90 * 60000) { o.delay = null; e.done.push(o); e.open = null; }
+    }
+  } else if (radar.overheadDbz === 0 && radar.approachDbz >= 25 && rain.past10Mm === 0) {
+    e.open = { id: id, t: nowMs, seen: nowMs, dbz: radar.approachDbz, eta: radar.approachEtaMin };
+  }
+  e.done = e.done.slice(-200);
+  try { localStorage.setItem(ECHO_KEY, JSON.stringify(e)); } catch (x) { /* ignore */ }
+}
+function tuneReport() {
+  const st = loadValidation().stats, season = seasonOf(Date.now()), T = tuneState(st, season);
+  const out = ["【自動調整】" + season + "：官方比重 " + Math.round(T.w * 100) + "%，打折幅度 " + Math.round(T.s * 100) + "%，有雨樣本 " + T.wet + "/30，雨日 " + T.days.length + "/5，退回 " + T.reverts + " 次"];
+  Object.keys(T.cand).sort().forEach(function (k) {
+    const c = T.cand[k];
+    out.push((k[0] === "w" ? "比重 " : "打折 ") + Math.round(k.slice(1) * 100) + "%：" + c.n + " 筆，扣分 " + (c.pen / c.n).toFixed(2) + "，誤差 " + (c.abs / c.n).toFixed(2) + "，漏大雨 " + c.big);
+  });
+  const done = loadEcho().done;
+  [[25, 30], [30, 38], [38, 99]].forEach(function (r) {
+    const g = done.filter(function (x) { return x.dbz >= r[0] && x.dbz < r[1]; }), hit = g.filter(function (x) { return x.delay !== null; });
+    const avg = function (f) { return hit.length ? (hit.reduce(function (a, x) { return a + f(x); }, 0) / hit.length).toFixed(1) : "--"; };
+    out.push("回波 " + r[0] + (r[1] === 99 ? " 以上" : "–" + (r[1] - 1)) + " dBZ：" + g.length + " 次，90 分內下雨 " + hit.length + " 次，平均 " + avg(function (x) { return x.delay; }) + " 分（預估 " + avg(function (x) { return x.eta; }) + " 分），首 10 分鐘 " + avg(function (x) { return x.mm; }) + " mm");
+  });
+  return out.join("\n");
+}
 // 長按（約 1.5 秒）標題查看各預報的驗證成績，畫面不增加任何項目
 (function () {
   const h = document.querySelector("h1");
@@ -1782,7 +1872,7 @@ function scoreSnapshots(v, wx, rain, nowMs) {
       return k + "：" + c.n + " 筆，漏報 " + c.miss + "/" + (c.hit + c.miss) + "，誤報 " + c.fa + "/" + (c.hit + c.fa) +
         "，平均誤差 " + (c.abs / c.n).toFixed(2) + " mm";
     });
-    alert(lines.length ? lines.join("\n") : "尚無時段相符的驗證資料");
+    alert((lines.length ? lines.join("\n") : "尚無時段相符的驗證資料") + "\n\n" + tuneReport());
   }
   function cancel() { clearTimeout(timer); }
   h.addEventListener("pointerdown", function () { timer = setTimeout(report, 1500); });
@@ -2499,6 +2589,10 @@ async function runPipeline(lat, lon, locMeta) {
     if (runId !== activeRunId) return;
     const baseStartMs = Math.floor(nowMs / 60000) * 60000;
 
+    logEcho(radarResult, cwaRainSum, nowMs);
+    const buildSlots = function (strength, w) {
+    const f = strength === 1 ? surfaceVerificationFactor : 1 - strength * (1 - surfaceVerificationFactor);
+    const ratio = f / surfaceVerificationFactor;
     const slots90m = [];
     for (let s = 0; s < 9; s++) {
       const slotStartMs = baseStartMs + s * 10 * 60000;
@@ -2510,13 +2604,13 @@ async function runPipeline(lat, lon, locMeta) {
       if (advectedPatch) {
         const leadDecay = Math.max(0.12, 1 - midMinute / 105);
         const patchConf = clamp(advectedPatch.confidence, 0.05, 1);
-        const projectedRate = advectedPatch.meanRainMmHr * surfaceVerificationFactor * zrBiasFactor;
+        const projectedRate = advectedPatch.meanRainMmHr * f * zrBiasFactor;
         const blend = clamp(0.60 * leadDecay * patchConf * calibration.radarBlendFactor, 0.03, 0.65);
         interpRate = clamp(interpRate * (1 - blend) + projectedRate * blend, 0, zrCfg.maxRateMmHr);
       } else if (radarAvailable && Number.isFinite(radarOverheadRain) && radarOverheadRain > 0 && midMinute <= 45) {
         const leadDecay = Math.max(0.15, 1 - midMinute / 55);
         const blend = clamp(0.50 * leadDecay * radarConf, 0.04, 0.55);
-        interpRate = clamp(interpRate * (1 - blend) + radarOverheadRain * blend, 0, zrCfg.maxRateMmHr);
+        interpRate = clamp(interpRate * (1 - blend) + radarOverheadRain * ratio * blend, 0, zrCfg.maxRateMmHr);
       }
 
       if (radarAvailable && !advectedPatch && radarResult.etaMin !== null && radarResult.etaMin > 0 && Number.isFinite(radarIncomingRain) && radarIncomingRain > 0) {
@@ -2525,7 +2619,7 @@ async function runPipeline(lat, lon, locMeta) {
           const bellWeight = 1 - (distFromArrival / 25);
           const leadDecay = Math.max(0.2, 1 - midMinute / 75);
           const blend = clamp(0.32 * bellWeight * leadDecay * radarConf, 0.03, 0.30);
-          interpRate = clamp(interpRate * (1 - blend) + radarIncomingRain * blend, 0, zrCfg.maxRateMmHr);
+          interpRate = clamp(interpRate * (1 - blend) + radarIncomingRain * ratio * blend, 0, zrCfg.maxRateMmHr);
         }
       }
 
@@ -2536,14 +2630,14 @@ async function runPipeline(lat, lon, locMeta) {
       });
     }
 
-    const preQpf60Mm = slots90m.slice(0, 6).reduce(function (acc, item) { return acc + item.rateMmHr / 6; }, 0);
+    const pre = slots90m.slice(0, 6).reduce(function (acc, item) { return acc + item.rateMmHr / 6; }, 0);
     // QPF anchoring: scale first-60-min slot total toward QPESUMS
     // next-1-hour forecast (bounded, partial weight; slot shape kept).
     if (cwaGrids && Number.isFinite(cwaGrids.qpfNext1Mm)) {
       const slotTotal = slots90m.slice(0, 6).reduce(function (acc, item) {
         return acc + item.rateMmHr * (10 / 60);
       }, 0);
-      const target = slotTotal * 0.45 + clamp(cwaGrids.qpfNext1Mm, 0, 300) * 0.55;
+      const target = slotTotal * (1 - w) + clamp(cwaGrids.qpfNext1Mm, 0, 300) * w;
       if (slotTotal > 0.05) {
         const scale = clamp(target / slotTotal, 0.3, 3);
         for (let i = 0; i < 6; i++) {
@@ -2558,6 +2652,11 @@ async function runPipeline(lat, lon, locMeta) {
         }
       }
     }
+    return { slots: slots90m, pre: pre, total: slots90m.slice(0, 6).reduce(function (a, x) { return a + x.rateMmHr / 6; }, 0) };
+    };
+    const tune = tuneCurrent(validation, nowMs);
+    const built = buildSlots(tune.s, tune.w);
+    const slots90m = built.slots, preQpf60Mm = built.pre;
     const next60MinRainMm = slots90m.slice(0, 6).reduce(function (acc, item) {
       return acc + item.rateMmHr * (10 / 60);
     }, 0);
@@ -2660,6 +2759,12 @@ async function runPipeline(lat, lon, locMeta) {
       validation.snapshots.push({
         wxId: wxSt ? wxSt.lat + "," + wxSt.lon : null, wxUsed: wxSt ? wxSt.obsMs : null,
         rainId: rainSt ? rainSt.lat + "," + rainSt.lon : null, cmpV: 2,
+        tc: radarAvailable && cwaGrids && Number.isFinite(cwaGrids.qpfNext1Mm) ? (function () {
+          const cand = {};
+          W_C.forEach(function (w) { cand["w" + w] = buildSlots(tune.s, w).total; });
+          S_C.forEach(function (x) { cand["s" + x] = buildSlots(x, tune.w).total; });
+          return { season: tune.season, cand: cand, live: built.total, def: buildSlots(1, 0.55).total };
+        })() : null,
         alt: {
           "畫面顯示值": next60MinRainMm,
           "氣象署定量降水預報": cwaGrids && Number.isFinite(cwaGrids.qpfNext1Mm) ? cwaGrids.qpfNext1Mm : null,
